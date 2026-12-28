@@ -6,6 +6,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9ñ]+/g, ' ').trim();
 const STATES = {leido: 'Leído', medias: 'A medias', porleer: 'En casa, sin leer', deseo: 'Lista de deseos'};
 const score = b => Number.isInteger(b.score) && b.score >= 0 && b.score <= 5 ? b.score : null; // null: sin puntuar
+const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const month = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 const PRIO = {3: 'Alta', 2: 'Media', 1: 'Baja'};
 const TYPES = {frase: 'Frase', nota: 'Nota', referencia: 'Referencia'};
@@ -288,15 +289,15 @@ function stats() {
   const read = books.filter(b => b.state === 'leido'), half = books.filter(b => b.state === 'medias').length, home = books.filter(b => b.state === 'porleer').length;
   if (!read.length && !half) return empty('Aún no hay cifras', 'Cuando marques libros como leídos, aquí verás tus estadísticas.', '<button class="btn" data-add>Añadir un libro</button>');
   const rated = read.filter(b => score(b) !== null), avg = rated.length ? rated.reduce((n, b) => n + score(b), 0) / rated.length : null;
-  const dated = read.filter(b => /^\d{4}-\d{2}$/.test(b.finished || '')), now = month().slice(0, 4);
+  const dated = read.filter(b => /^\d{4}(-\d{2})?$/.test(b.finished || '')), now = month().slice(0, 4);
   const years = [...new Set([now, ...dated.map(b => b.finished.slice(0, 4))])].sort().reverse(), y = years.includes(ui.cifras) ? ui.cifras : now;
   const inYear = dated.filter(b => b.finished.startsWith(y)), per = Array.from({length: 12}, (_, i) => inYear.filter(b => +b.finished.slice(5) === i + 1).length), top = Math.max(1, ...per);
-  const names = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  const names = MONTHS;
   const genres = tally(read, b => b.genre), authors = tally(read, b => b.author).filter(x => x[1] > 1).slice(0, 6), best = [...rated].sort((a, b) => score(b) - score(a) || (b.finished || '').localeCompare(a.finished || '')).filter(b => score(b) >= 4).slice(0, 6);
   const left = (n, t) => n ? `<p class="soft pie">${t}</p>` : '';
   return `<div class="cifras"><div><b>${read.length}</b>${read.length === 1 ? 'leído' : 'leídos'}</div><div><b>${avg === null ? '–' : nf(avg)}</b>nota media</div><div><b>${dated.filter(b => b.finished.startsWith(now)).length}</b>leídos en ${now}</div></div>
 <section><h2>Libros por mes</h2>${years.length > 1 ? `<div class="chips">${chips(Object.fromEntries(years.map(x => ['y' + x, x])), 'y' + y, 'data-year')}</div>` : ''}
-${inYear.length ? `<div class="meses" role="img" aria-label="${esc(`${y}: ` + per.map((n, i) => n ? `${names[i]}, ${n}` : '').filter(Boolean).join('; '))}">${per.map((n, i) => `<div><b>${n || ''}</b><i style="height:${n ? 100 * n / top : 0}px"></i><span>${names[i][0].toUpperCase()}</span></div>`).join('')}</div>` : `<p class="soft">Sin libros con fecha en ${y}.</p>`}
+${per.some(Boolean) ? `<div class="meses" role="img" aria-label="${esc(`${y}: ` + per.map((n, i) => n ? `${names[i]}, ${n}` : '').filter(Boolean).join('; '))}">${per.map((n, i) => `<div><b>${n || ''}</b><i style="height:${n ? 100 * n / top : 0}px"></i><span>${names[i][0].toUpperCase()}</span></div>`).join('')}</div>` : `<p class="soft">${inYear.length ? `${plural(inYear.length, 'libro', 'libros')} en ${y}, sin mes.` : `Sin libros con fecha en ${y}.`}</p>`}
 ${left(read.length - dated.length, `${plural(read.length - dated.length, 'leído no tiene', 'leídos no tienen')} fecha. Ábrelos y pon cuándo los terminaste para que cuenten aquí.`)}</section>
 <section><h2>Tus notas</h2>${rated.length ? bars([5, 4, 3, 2, 1, 0].map(n => ['★ ' + n, rated.filter(b => score(b) === n).length])) : '<p class="soft">Abre un libro leído y ponle nota del 0 al 5.</p>'}${rated.length ? left(read.length - rated.length, `${plural(read.length - rated.length, 'libro', 'libros')} sin puntuar.`) : ''}${read.length > rated.length ? '<button class="txt" data-unrated>Ver los que faltan por puntuar</button>' : ''}</section>
 ${best.length ? `<section><h2>Los que más te han gustado</h2><div class="rej">${best.map(tile).join('')}</div></section>` : ''}
@@ -405,8 +406,8 @@ function bookSheet(d, orig) {
 <div class="head"><div><div id="cv" class="pz">${cover(d)}</div><button type="button" class="txt" id="chg">Cambiar portada</button></div><div><label class="f">Título<input name="title" required value="${esc(d.title)}" autocomplete="off"></label><label class="f">Autor<input name="author" value="${esc(d.author)}" autocomplete="off"></label></div></div>
 <div id="covers" hidden><p id="cmsg" class="soft" role="status"></p><div class="pick" id="pick"></div><label class="btn alt" style="display:inline-flex;align-items:center">Usar una foto<input type="file" id="file" accept="image/*" hidden></label> <button type="button" class="btn alt" id="nocv">Quitar portada</button></div>
 <div class="f">Dónde está<div class="chips" data-g="state">${chips(STATES, d.state, 'data-v')}</div></div>
+<div data-if="done"><div class="f">¿Cuándo lo terminaste?<div class="fin"><select id="fm" aria-label="Mes"><option value="">Mes</option>${MONTHS.map((m, i) => `<option value="${String(i + 1).padStart(2, '0')}">${m[0].toUpperCase() + m.slice(1)}</option>`).join('')}</select><select id="fy" aria-label="Año"><option value="">Año</option>${Array.from({length: Math.max(60, new Date().getFullYear() - (+(d.finished || '').slice(0, 4) || 9999) + 1)}, (_, i) => `<option>${new Date().getFullYear() - i}</option>`).join('')}</select><button type="button" class="chip" id="now">Este mes</button></div></div></div>
 <div data-if="read"><div class="f">Tu nota<div class="nota6" id="score">${[0, 1, 2, 3, 4, 5].map(n => `<button type="button" data-n="${n}" aria-label="${n} de 5">${n}</button>`).join('')}</div></div></div>
-<div data-if="done"><label class="f" for="fin">Cuándo lo terminaste <span class="soft">(opcional)</span></label><div class="fin"><input type="month" id="fin" name="finished" max="${month()}" value="${esc(d.finished)}"><button type="button" class="chip" id="now">Este mes</button></div></div>
 <div data-if="wish"><div class="f">Prioridad<div class="chips" data-g="prio">${[3, 2, 1].map(k => chips({[k]: PRIO[k]}, d.prio, 'data-v')).join('')}</div></div></div>
 <div class="f">Tipo de libro<div class="chips" data-g="genre">${chips(Object.fromEntries([...GENRES, ...(d.genre && !GENRES.includes(d.genre) ? [d.genre] : [])].map(g => [g, g])), d.genre, 'data-v')}</div></div>
 <div data-if="from"><label class="f">Procedencia<input name="from" value="${esc(d.from)}" autocomplete="off" placeholder="Quién o qué te lo descubrió"></label><label class="f">Por qué lo quiero<textarea name="why">${esc(d.why)}</textarea></label></div>
@@ -416,7 +417,11 @@ ${d.id ? `<div class="f">Frases y notas</div>${own.map(n => noteHTML(n)).join(''
   const paint = () => $('#score').querySelectorAll('button').forEach(x => { const n = +x.dataset.n, v = score(d); x.setAttribute('aria-pressed', v === n); x.classList.toggle('si', v !== null && (v ? n > 0 && n <= v : n === 0)); });
   paint();
   $('#score').onclick = e => { const b = e.target.closest('[data-n]'); if (b) { d.score = score(d) === +b.dataset.n ? null : +b.dataset.n; paint(); } }; // tocar la misma nota la quita
-  $('#now').onclick = () => { d.finished = $('#fin').value = month(); };
+  const setEnd = v => { d.finished = v || ''; $('#fy').value = d.finished.slice(0, 4); $('#fm').value = d.finished.slice(5); $('#now').setAttribute('aria-pressed', d.finished === month()); };
+  if (d.finished) setEnd(d.finished);
+  $('#now').onclick = () => setEnd(d.finished === month() ? '' : month());
+  $('#fy').onchange = () => setEnd($('#fy').value && $('#fy').value + ($('#fm').value ? '-' + $('#fm').value : '')); // basta con el año
+  $('#fm').onchange = () => { const y = $('#fy').value || ($('#fm').value ? String(new Date().getFullYear() - ($('#fm').value > month().slice(5))) : ''); setEnd(y && y + ($('#fm').value ? '-' + $('#fm').value : '')); };
   const draw = () => $('#cv').innerHTML = cover(d);
   const form = box.querySelector('form');
   form.oninput = e => { if (e.target.name) { d[e.target.name] = e.target.value; if (/title|author/.test(e.target.name) && !d.cover) draw(); } };
@@ -426,7 +431,7 @@ ${d.id ? `<div class="f">Frases y notas</div>${own.map(n => noteHTML(n)).join(''
     d[k] = k === 'prio' ? +v : v;
     g.querySelectorAll('[data-v]').forEach(x => x.setAttribute('aria-pressed', x.dataset.v === v));
     if (k === 'state' && v === 'deseo' && !d.prio) { d.prio = 2; form.querySelector('[data-g=prio] [data-v="2"]').setAttribute('aria-pressed', true); }
-    if (k === 'state' && v === 'leido' && !d.finished && d.id && byId(d.id)?.state !== 'leido') d.finished = $('#fin').value = month(); // acaba de pasar a leído
+    if (k === 'state' && v === 'leido' && !d.finished && d.id && byId(d.id)?.state !== 'leido') setEnd(month()); // acaba de pasar a leído
     vis();
   });
   $('#chg').onclick = async () => {

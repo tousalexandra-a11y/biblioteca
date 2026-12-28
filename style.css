@@ -53,7 +53,7 @@ dialog::backdrop{background:#01010173}
 .res{list-style:none;padding:0;margin:6px 0}.res .row{grid-template-columns:52px 1fr;padding:10px 0}.res h3{font-size:17px}.res .cv b{font-size:9px}.res .cv u{display:none}
 .acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
 .nota6{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;margin-top:6px;max-width:330px}.nota6 button{height:46px;border-radius:23px;background:var(--relleno);font-weight:600}.nota6 .si{background:var(--tinta);color:var(--bg)}
-.fin{display:flex;gap:8px;margin-top:6px}.fin input{flex:1}
+.fin{display:flex;gap:8px;margin-top:6px}.fin select{flex:1 1 0;padding-left:14px}
 .cifras{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.cifras>div{background:var(--relleno);border-radius:20px;padding:16px 12px;font-size:14px;line-height:1.25}.cifras b{display:block;font-size:32px;font-weight:700;letter-spacing:-.03em;line-height:1.1;margin-bottom:4px}
 section{margin-top:36px}section h2{margin-bottom:14px}section p{margin:0}section .pie{margin-top:12px;font-size:14px}section .chips{margin-bottom:14px}
 .barras{display:grid;gap:10px}.barra{display:grid;grid-template-columns:112px 1fr 30px;gap:10px;align-items:center;font-size:15px;line-height:1.25}.barra>span{overflow-wrap:anywhere}.barra i{display:block;height:10px;border-radius:5px;background:var(--tinta);min-width:4px}.barra b{font-weight:500;text-align:right;font-variant-numeric:tabular-nums}
