@@ -9,7 +9,7 @@ const score = b => Number.isInteger(b.score) && b.score >= 0 && b.score <= 5 ? b
 const month = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 const PRIO = {3: 'Alta', 2: 'Media', 1: 'Baja'};
 const TYPES = {frase: 'Frase', nota: 'Nota', referencia: 'Referencia'};
-const GENRES = ['Novela', 'Novela negra', 'Novela histórica', 'Romántica', 'Fantasía', 'Ciencia ficción', 'Terror', 'Relatos', 'Poesía', 'Teatro', 'Cómic', 'Clásico', 'Ensayo', 'Historia', 'Biografía', 'Filosofía', 'Psicología', 'Arte', 'Ciencia', 'Viajes', 'Cocina', 'Infantil y juvenil'];
+const GENRES = ['Novela', 'Ensayo', 'Biografía', 'Poesía', 'Teatro', 'Cómic', 'Autoayuda', 'Otro'];
 const COLORS = ['#b20101', '#042044', '#8a6f3c', '#2b2b28', '#6b1414', '#3f4a5c', '#66655b', '#7a5230'];
 
 /* ---------- Datos: viven en este dispositivo (IndexedDB) ---------- */
@@ -259,7 +259,7 @@ function filterSheet() {
   const years = [...new Set(own.filter(b => b.state === 'leido' && b.finished).map(b => b.finished.slice(0, 4)))].sort().reverse();
   show(`${bar('Filtros')}<div class="in"><div class="f" style="margin-top:0">Lectura<div class="chips" id="fs">${chips({'': 'Todos', leido: 'Leídos', medias: 'A medias', porleer: 'Sin leer'}, ui.libros, 'data-v')}</div></div>
 ${group('Nota', 'score', [...[5, 4, 3, 2, 1, 0].map(n => [String(n), '★ ' + n]), ['-', 'Sin nota']])}
-${genres.length ? group('Estilo', 'genre', [...genres.map(g => [norm(g), g]), ['-', 'Sin estilo']]) : ''}
+${genres.length ? group('Tipo de libro', 'genre', [...genres.map(g => [norm(g), g]), ['-', 'Sin tipo']]) : ''}
 ${years.length ? group('Terminado en', 'year', [...years.map(y => [y, y]), ['-', 'Sin fecha']]) : ''}
 <label class="f">Autor<select id="fa"><option value="">Todos</option>${authors.map(a => `<option value="${esc(norm(a))}" ${norm(a) === F.author ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></label>
 <div class="f">Frases y notas<div class="chips"><button type="button" class="chip" id="fn" aria-pressed="${F.notes}">Con frases o notas</button></div></div></div>
@@ -300,7 +300,7 @@ ${inYear.length ? `<div class="meses" role="img" aria-label="${esc(`${y}: ` + pe
 ${left(read.length - dated.length, `${plural(read.length - dated.length, 'leído no tiene', 'leídos no tienen')} fecha. Ábrelos y pon cuándo los terminaste para que cuenten aquí.`)}</section>
 <section><h2>Tus notas</h2>${rated.length ? bars([5, 4, 3, 2, 1, 0].map(n => ['★ ' + n, rated.filter(b => score(b) === n).length])) : '<p class="soft">Abre un libro leído y ponle nota del 0 al 5.</p>'}${rated.length ? left(read.length - rated.length, `${plural(read.length - rated.length, 'libro', 'libros')} sin puntuar.`) : ''}${read.length > rated.length ? '<button class="txt" data-unrated>Ver los que faltan por puntuar</button>' : ''}</section>
 ${best.length ? `<section><h2>Los que más te han gustado</h2><div class="rej">${best.map(tile).join('')}</div></section>` : ''}
-<section><h2>Por estilo</h2>${genres.length ? bars(genres.slice(0, 8)) : '<p class="soft">Pon el estilo de tus libros y verás qué lees más.</p>'}${genres.length ? left(read.length - genres.reduce((n, x) => n + x[1], 0), `${plural(read.length - genres.reduce((n, x) => n + x[1], 0), 'libro', 'libros')} sin estilo.`) : ''}</section>
+<section><h2>Por tipo de libro</h2>${genres.length ? bars(genres.slice(0, 8)) : '<p class="soft">Elige el tipo de tus libros y verás qué lees más.</p>'}${genres.length ? left(read.length - genres.reduce((n, x) => n + x[1], 0), `${plural(read.length - genres.reduce((n, x) => n + x[1], 0), 'libro', 'libros')} sin tipo.`) : ''}</section>
 ${authors.length ? `<section><h2>Autores que repites</h2>${bars(authors)}</section>` : ''}
 <section><h2>Estado de tus libros</h2>${bars([['Leídos', read.length], ['A medias', half], ['Sin leer', home], ['Deseos', books.length - read.length - half - home]])}</section>`;
 }
@@ -408,7 +408,7 @@ function bookSheet(d, orig) {
 <div data-if="read"><div class="f">Tu nota<div class="nota6" id="score">${[0, 1, 2, 3, 4, 5].map(n => `<button type="button" data-n="${n}" aria-label="${n} de 5">${n}</button>`).join('')}</div></div></div>
 <div data-if="done"><label class="f" for="fin">Cuándo lo terminaste <span class="soft">(opcional)</span></label><div class="fin"><input type="month" id="fin" name="finished" max="${month()}" value="${esc(d.finished)}"><button type="button" class="chip" id="now">Este mes</button></div></div>
 <div data-if="wish"><div class="f">Prioridad<div class="chips" data-g="prio">${[3, 2, 1].map(k => chips({[k]: PRIO[k]}, d.prio, 'data-v')).join('')}</div></div></div>
-<label class="f">Estilo<input name="genre" list="genres" value="${esc(d.genre)}" autocomplete="off" placeholder="Novela, ensayo, poesía…"></label><datalist id="genres">${[...new Set([...GENRES, ...books.map(b => b.genre).filter(Boolean)])].map(g => `<option value="${esc(g)}">`).join('')}</datalist>
+<div class="f">Tipo de libro<div class="chips" data-g="genre">${chips(Object.fromEntries([...GENRES, ...(d.genre && !GENRES.includes(d.genre) ? [d.genre] : [])].map(g => [g, g])), d.genre, 'data-v')}</div></div>
 <div data-if="from"><label class="f">Procedencia<input name="from" value="${esc(d.from)}" autocomplete="off" placeholder="Quién o qué te lo descubrió"></label><label class="f">Por qué lo quiero<textarea name="why">${esc(d.why)}</textarea></label></div>
 ${d.id ? `<div class="f">Frases y notas</div>${own.map(n => noteHTML(n)).join('')}<div class="acts"><button type="button" class="btn alt" data-newnote="${esc(d.id)}">Añadir frase o nota</button><button type="button" class="btn alt" id="del">Eliminar libro</button></div>` : ''}</div></form>`);
   const vis = () => { const w = d.state === 'deseo'; for (const [k, v] of Object.entries({read: d.state === 'leido' || d.state === 'medias', done: d.state === 'leido', wish: w, from: w || d.from || d.why})) box.querySelector(`[data-if=${k}]`).hidden = !v; };
