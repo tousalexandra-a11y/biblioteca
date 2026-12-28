@@ -1,0 +1,1 @@
+Tesseract.js 7.0.0 (Apache 2.0), tesseract.js-core y datos de español y catalán (tessdata_best). Se sirven desde aquí para que la app lea las imágenes en el propio dispositivo.

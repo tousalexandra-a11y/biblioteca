@@ -1,11 +1,10 @@
 'use strict';
-const VERSION = 8; // se ve en el menú; subir junto con APP en sw.js
+const VERSION = 9; // se ve en el menú; subir junto con APP en sw.js
 const $ = s => document.querySelector(s), main = $('#main'), sheet = $('#sheet'), box = $('#body');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9ñ]+/g, ' ').trim();
 const STATES = {leido: 'Leído', medias: 'A medias', porleer: 'En casa, sin leer', deseo: 'Lista de deseos'};
-const LIKES = {si: 'Sí', regular: 'Regular', no: 'No'};
 const score = b => Number.isInteger(b.score) && b.score >= 0 && b.score <= 5 ? b.score : null; // null: sin puntuar
 const month = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 const PRIO = {3: 'Alta', 2: 'Media', 1: 'Baja'};
@@ -163,11 +162,11 @@ async function photo(file) {
 
 /* ---------- Pantallas ---------- */
 const ui = {tab: 'libros', libros: '', deseos: '', notas: '', cifras: '', q: '', sort: {libros: 'new', deseos: 'prio'}};
-const noFilter = () => ({like: [], score: [], genre: [], year: [], author: '', notes: false});
+const noFilter = () => ({score: [], genre: [], year: [], author: '', notes: false});
 let F = noFilter();
-const nFilters = () => !!ui.libros + F.like.length + F.score.length + F.genre.length + F.year.length + !!F.author + F.notes;
+const nFilters = () => !!ui.libros + F.score.length + F.genre.length + F.year.length + !!F.author + F.notes;
 const has = (l, v) => !l.length || l.includes(v || '-'); // '-' es «sin dato»
-const passes = b => has(F.like, b.state === 'porleer' ? '' : b.like) && has(F.score, b.state === 'porleer' || score(b) === null ? '' : String(score(b))) && has(F.genre, norm(b.genre))
+const passes = b => has(F.score, b.state === 'porleer' || score(b) === null ? '' : String(score(b))) && has(F.genre, norm(b.genre))
   && has(F.year, b.state === 'leido' ? (b.finished || '').slice(0, 4) : '') && (!F.author || norm(b.author) === F.author) && (!F.notes || notes.some(n => n.book === b.id));
 const found = b => !ui.q || norm([b.title, b.author, b.genre, b.from, b.why].join(' ')).includes(norm(ui.q));
 const SORTS = {libros: {new: 'Recientes', score: 'Mejor nota', title: 'Título', author: 'Autor'}, deseos: {prio: 'Prioridad', new: 'Recientes', title: 'Título'}};
@@ -183,9 +182,8 @@ const noteHTML = (n, showBook) => {
 };
 const mark = b => {
   if (b.state === 'porleer') return ui.tab === 'libros' && !ui.libros ? 'Sin leer' : '';
-  const heart = b.like === 'si' ? '<i aria-label="Me ha gustado">♥</i>' : '';
-  if (score(b) !== null) return `${heart} <i aria-hidden="true">★</i> ${score(b)}`;
-  return heart || LIKES[b.like] || (b.state === 'medias' && ui.tab === 'libros' && !ui.libros ? 'A medias' : '');
+  if (score(b) !== null) return `<i aria-hidden="true">★</i> ${score(b)}`;
+  return b.state === 'medias' && ui.tab === 'libros' && !ui.libros ? 'A medias' : '';
 };
 const tile = b => { const m = mark(b); return `<button class="bk" data-book="${esc(b.id)}"><span class="pz">${cover(b)}${m ? `<span class="marca">${m}</span>` : ''}</span><span class="t">${esc(b.title)}</span></button>`; };
 function render() {
@@ -233,7 +231,6 @@ function filterSheet() {
   const genres = tally(own, b => b.genre).map(x => x[0]).sort((a, b) => a.localeCompare(b, 'es')), authors = tally(own, b => b.author).map(x => x[0]).sort((a, b) => a.localeCompare(b, 'es'));
   const years = [...new Set(own.filter(b => b.state === 'leido' && b.finished).map(b => b.finished.slice(0, 4)))].sort().reverse();
   show(`${bar('Filtros')}<div class="in"><div class="f" style="margin-top:0">Lectura<div class="chips" id="fs">${chips({'': 'Todos', leido: 'Leídos', medias: 'A medias', porleer: 'Sin leer'}, ui.libros, 'data-v')}</div></div>
-${group('¿Te ha gustado?', 'like', [...Object.entries(LIKES), ['-', 'Sin valorar']])}
 ${group('Nota', 'score', [...[5, 4, 3, 2, 1, 0].map(n => [String(n), '★ ' + n]), ['-', 'Sin nota']])}
 ${genres.length ? group('Estilo', 'genre', [...genres.map(g => [norm(g), g]), ['-', 'Sin estilo']]) : ''}
 ${years.length ? group('Terminado en', 'year', [...years.map(y => [y, y]), ['-', 'Sin fecha']]) : ''}
@@ -274,8 +271,7 @@ function stats() {
 <section><h2>Libros por mes</h2>${years.length > 1 ? `<div class="chips">${chips(Object.fromEntries(years.map(x => ['y' + x, x])), 'y' + y, 'data-year')}</div>` : ''}
 ${inYear.length ? `<div class="meses" role="img" aria-label="${esc(`${y}: ` + per.map((n, i) => n ? `${names[i]}, ${n}` : '').filter(Boolean).join('; '))}">${per.map((n, i) => `<div><b>${n || ''}</b><i style="height:${n ? 100 * n / top : 0}px"></i><span>${names[i][0].toUpperCase()}</span></div>`).join('')}</div>` : `<p class="soft">Sin libros con fecha en ${y}.</p>`}
 ${left(read.length - dated.length, `${plural(read.length - dated.length, 'leído no tiene', 'leídos no tienen')} fecha. Ábrelos y pon cuándo los terminaste para que cuenten aquí.`)}</section>
-<section><h2>Tus notas</h2>${rated.length ? bars([5, 4, 3, 2, 1, 0].map(n => ['★ ' + n, rated.filter(b => score(b) === n).length])) : '<p class="soft">Abre un libro leído y ponle nota del 0 al 5.</p>'}${rated.length ? left(read.length - rated.length, `${plural(read.length - rated.length, 'libro', 'libros')} sin puntuar.`) : ''}</section>
-<section><h2>¿Te han gustado?</h2>${read.some(b => LIKES[b.like]) ? bars(Object.entries(LIKES).map(([k, n]) => [n, read.filter(b => b.like === k).length])) : '<p class="soft">Marca en cada libro si te ha gustado.</p>'}</section>
+<section><h2>Tus notas</h2>${rated.length ? bars([5, 4, 3, 2, 1, 0].map(n => ['★ ' + n, rated.filter(b => score(b) === n).length])) : '<p class="soft">Abre un libro leído y ponle nota del 0 al 5.</p>'}${rated.length ? left(read.length - rated.length, `${plural(read.length - rated.length, 'libro', 'libros')} sin puntuar.`) : ''}${read.length > rated.length ? '<button class="txt" data-unrated>Ver los que faltan por puntuar</button>' : ''}</section>
 ${best.length ? `<section><h2>Los que más te han gustado</h2><div class="rej">${best.map(tile).join('')}</div></section>` : ''}
 <section><h2>Por estilo</h2>${genres.length ? bars(genres.slice(0, 8)) : '<p class="soft">Pon el estilo de tus libros y verás qué lees más.</p>'}${genres.length ? left(read.length - genres.reduce((n, x) => n + x[1], 0), `${plural(read.length - genres.reduce((n, x) => n + x[1], 0), 'libro', 'libros')} sin estilo.`) : ''}</section>
 ${authors.length ? `<section><h2>Autores que repites</h2>${bars(authors)}</section>` : ''}
@@ -295,25 +291,84 @@ function toast(text, label, fn) {
   (sheet.open ? sheet : document.body).append(t); t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), label ? 7000 : 3500);
   if (label) t.querySelector('button').onclick = () => { t.classList.remove('on'); fn(); };
 }
+/* ---------- Leer el texto de una imagen, sin que salga del dispositivo ---------- */
+const OCR = new URL('ocr/', location.href).href;
+const script = src => new Promise((ok, ko) => { const e = document.createElement('script'); e.src = src; e.onload = ok; e.onerror = () => { e.remove(); ko(Error('ocr')); }; document.head.append(e); });
+async function readText(file, tell) {
+  const url = URL.createObjectURL(file), img = new Image(); let w;
+  try {
+    img.src = url; await img.decode();
+    const k = 1600 / Math.max(img.naturalWidth, img.naturalHeight), c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    if (!window.Tesseract) await script(OCR + 'tesseract.min.js');
+    w = await Tesseract.createWorker('spa+cat', 1, {workerPath: OCR + 'worker.min.js', corePath: OCR + 'tesseract-core-simd-lstm.wasm.js', langPath: OCR.slice(0, -1), workerBlobURL: false,
+      logger: m => m.status === 'recognizing text' && tell(m.progress)});
+    await w.setParameters({tessedit_pageseg_mode: '11'}); // texto suelto: portadas y capturas
+    const {data} = await w.recognize(c, {}, {blocks: true});
+    return pickLines((data.blocks || []).flatMap(b => b.paragraphs.flatMap(p => p.lines)).map(l => ({text: l.text, conf: l.confidence, h: l.bbox.y1 - l.bbox.y0, y: l.bbox.y0})));
+  } finally { URL.revokeObjectURL(url); w?.terminate(); }
+}
+const NOISE = /^(comprar|anadir|cesta|buscar|compartir|seguir|siguiendo|me gusta|responder|enviar|ver mas|mas|inicio|perfil|publicaciones?|comentarios?|best ?seller|tapa (dura|blanda)|envio.*|disponible.*|edicion.*|debolsillo|booket|planeta|anagrama|alfaguara)$/;
+function pickLines(l) { // líneas legibles, las de letra más grande primero
+  const seen = new Set();
+  return l.map(x => ({...x, text: x.text.replace(/[^\p{L}\p{N}\s'’.,:¿?¡!-]/gu, ' ').replace(/\s+/g, ' ').trim()}))
+    .filter(x => { const n = norm(x.text), letters = n.replace(/[^a-zñ]/g, '').length; if (x.conf < 55 || letters < 3 && !/^\d{4}$/.test(n) || !words(n).length || NOISE.test(n) || seen.has(n)) return false; seen.add(n); return true; })
+    .sort((a, b) => b.h - a.h).slice(0, 12);
+}
+const overlap = (b, text) => { // cuánto del título y del autor aparece en la imagen
+  const all = words(text), seen = w => all.some(o => o === w || o.length > 3 && w.includes(o) && o.length / w.length > .6), t = words(b.title.split(/[:(]/)[0]), a = words(b.author), part = l => l.length ? l.filter(seen).length / l.length : 0;
+  return part(t) * 2 + part(a);
+};
+async function searchLines(lines) {
+  const text = lines.map(l => l.text).join(' '), top = lines.slice(0, 4), out = []; let failed = true;
+  const byY = l => [...l].sort((a, b) => a.y - b.y).map(x => x.text).join(' ');
+  for (const q of [...new Set([byY(top.slice(0, 2)), byY(top.slice(0, 3)), top[0]?.text, top[1]?.text].filter(Boolean))]) {
+    const r = await search(q); failed &&= r.failed; out.push(...r.out);
+    if (r.failed || out.some(b => overlap(b, text) >= 2.5)) break;
+  }
+  const seen = new Set();
+  return {failed, out: out.map(b => ({b, n: overlap(b, text)})).filter(x => x.n >= 1 && !seen.has(x.b.cover || x.b.title) && seen.add(x.b.cover || x.b.title)).sort((x, y) => y.n - x.n || !!y.b.cover - !!x.b.cover).map(x => x.b)};
+}
+
 function addSheet(state) {
   current = {kind: 'add', state, d: 0, orig: '0'};
-  show(`${bar('Añadir libro')}<div class="in"><label class="f" style="margin:0">Título o autor<input id="find" type="search" autocomplete="off" placeholder="Rayuela, Cortázar"></label><p id="msg" class="soft" role="status"></p><ul class="res" id="res"></ul><button class="btn alt" id="manual">Escribirlo a mano</button></div>`);
-  const inp = $('#find'), msg = $('#msg'), res = $('#res'); let timer, run = 0, found = [];
-  const blank = o => bookSheet({title: '', author: '', cover: '', genre: '', state, like: '', from: '', why: '', prio: state === 'deseo' ? 2 : 0, ...o});
+  show(`${bar('Añadir libro')}<div class="in"><label class="f" style="margin:0">Título o autor<input id="find" type="search" autocomplete="off" placeholder="Rayuela, Cortázar"></label><label class="btn alt pic">Usar una foto o captura<input type="file" id="pic" accept="image/*" hidden></label><div id="shot" hidden><img alt="Imagen elegida"><div><p class="soft">Toca lo que quieras buscar:</p><div class="chips" id="lines"></div></div></div><p id="msg" class="soft" role="status"></p><ul class="res" id="res"></ul><button class="btn alt" id="manual">Escribirlo a mano</button></div>`);
+  const inp = $('#find'), msg = $('#msg'), res = $('#res'); let timer, run = 0, found = [], picked = [];
+  const blank = o => bookSheet({title: '', author: '', cover: '', genre: '', state, from: '', why: '', prio: state === 'deseo' ? 2 : 0, ...o});
+  const list = r => {
+    found = r.out.slice(0, 20);
+    msg.textContent = r.failed ? 'Los buscadores no responden. Puedes escribirlo a mano.' : found.length ? '' : 'No aparece. Prueba con otras palabras o escríbelo a mano.';
+    res.innerHTML = found.map((b, i) => `<li><button class="row" data-i="${i}">${cover(b)}<div><h3>${esc(b.title)}</h3><p class="soft">${esc(b.author)}</p></div></button></li>`).join('');
+  };
   inp.focus();
+  $('#pic').onchange = async e => {
+    const file = e.target.files[0]; if (!file) return; e.target.value = ''; inp.blur(); clearTimeout(timer);
+    const me = ++run, here = () => me === run && res.isConnected, box2 = $('#shot'), im = box2.querySelector('img');
+    if (im.src) URL.revokeObjectURL(im.src); im.src = URL.createObjectURL(file); box2.hidden = false; $('#lines').innerHTML = res.innerHTML = inp.value = ''; box2.lastChild.hidden = true; picked = [];
+    msg.textContent = 'Preparando el lector… La primera vez tarda un poco más.';
+    try {
+      const l = await readText(file, p => { if (here()) msg.textContent = `Leyendo el texto… ${Math.round(p * 100)} %`; });
+      if (!here()) return;
+      if (!l.length) { msg.textContent = 'No he podido leer texto en esa imagen. Escribe el título arriba.'; return; }
+      box2.lastChild.hidden = false; $('#lines').innerHTML = l.map(x => `<button type="button" class="chip" aria-pressed="false" data-line="${esc(x.text)}">${esc(x.text)}</button>`).join('');
+      msg.textContent = 'Buscando el libro…';
+      const r = await searchLines(l); if (here()) { list(r); if (!r.failed && !r.out.length) msg.textContent = 'No lo reconozco. Toca arriba el título o el autor para buscarlo.'; }
+    } catch (err) { console.error(err); if (here()) msg.textContent = 'No he podido leer esa imagen. Escribe el título arriba.'; }
+  };
+  $('#lines').onclick = e => {
+    const b = e.target.closest('[data-line]'); if (!b) return; const v = b.dataset.line;
+    picked = picked.includes(v) ? picked.filter(x => x !== v) : [...picked, v]; b.setAttribute('aria-pressed', picked.includes(v));
+    inp.value = picked.join(' '); inp.oninput();
+  };
   inp.oninput = () => {
     clearTimeout(timer); const q = inp.value.trim(), me = ++run;
     if (q.length < 3) { res.innerHTML = msg.textContent = ''; return; }
     msg.textContent = 'Buscando…';
-    timer = setTimeout(async () => {
-      const r = await search(q); if (me !== run || !res.isConnected) return;
-      found = r.out.sort((a, b) => !!b.cover - !!a.cover).slice(0, 20);
-      msg.textContent = r.failed ? 'No hay conexión con los buscadores. Puedes escribirlo a mano.' : found.length ? '' : 'No aparece. Escríbelo a mano.';
-      res.innerHTML = found.map((b, i) => `<li><button class="row" data-i="${i}">${cover(b)}<div><h3>${esc(b.title)}</h3><p class="soft">${esc(b.author)}</p></div></button></li>`).join('');
-    }, 600);
+    timer = setTimeout(async () => { const r = await search(q); if (me === run && res.isConnected) list({...r, out: r.out.sort((a, b) => !!b.cover - !!a.cover)}); }, 600);
   };
   res.onclick = e => { const b = e.target.closest('[data-i]'); if (b) blank(found[b.dataset.i]); };
-  $('#manual').onclick = () => blank({title: inp.value.trim()});
+  $('#manual').onclick = () => blank(picked.length ? {title: picked[0], author: picked[1] || ''} : {title: inp.value.trim()});
 }
 function bookSheet(d, orig) {
   d = {...d}; current = {kind: 'book', d, orig: orig ?? (d.id ? JSON.stringify(d) : '')};
@@ -322,7 +377,7 @@ function bookSheet(d, orig) {
 <div class="head"><div><div id="cv" class="pz">${cover(d)}</div><button type="button" class="txt" id="chg">Cambiar portada</button></div><div><label class="f">Título<input name="title" required value="${esc(d.title)}" autocomplete="off"></label><label class="f">Autor<input name="author" value="${esc(d.author)}" autocomplete="off"></label></div></div>
 <div id="covers" hidden><p id="cmsg" class="soft" role="status"></p><div class="pick" id="pick"></div><label class="btn alt" style="display:inline-flex;align-items:center">Usar una foto<input type="file" id="file" accept="image/*" hidden></label> <button type="button" class="btn alt" id="nocv">Quitar portada</button></div>
 <div class="f">Dónde está<div class="chips" data-g="state">${chips(STATES, d.state, 'data-v')}</div></div>
-<div data-if="read"><div class="f">¿Te ha gustado?<div class="chips" data-g="like">${chips(LIKES, d.like, 'data-v')}</div></div><div class="f">Tu nota<div class="nota6" id="score">${[0, 1, 2, 3, 4, 5].map(n => `<button type="button" data-n="${n}" aria-label="${n} de 5">${n}</button>`).join('')}</div></div></div>
+<div data-if="read"><div class="f">Tu nota<div class="nota6" id="score">${[0, 1, 2, 3, 4, 5].map(n => `<button type="button" data-n="${n}" aria-label="${n} de 5">${n}</button>`).join('')}</div></div></div>
 <div data-if="done"><label class="f" for="fin">Cuándo lo terminaste <span class="soft">(opcional)</span></label><div class="fin"><input type="month" id="fin" name="finished" max="${month()}" value="${esc(d.finished)}"><button type="button" class="chip" id="now">Este mes</button></div></div>
 <div data-if="wish"><div class="f">Prioridad<div class="chips" data-g="prio">${[3, 2, 1].map(k => chips({[k]: PRIO[k]}, d.prio, 'data-v')).join('')}</div></div></div>
 <label class="f">Estilo<input name="genre" list="genres" value="${esc(d.genre)}" autocomplete="off" placeholder="Novela, ensayo, poesía…"></label><datalist id="genres">${[...new Set([...GENRES, ...books.map(b => b.genre).filter(Boolean)])].map(g => `<option value="${esc(g)}">`).join('')}</datalist>
@@ -406,7 +461,7 @@ function bulkSheet() {
   $('#go').onclick = guard(async () => {
     const l = parseList($('#lst').value); if (!l.length) { $('#bm').textContent = 'Pega al menos un libro.'; return; }
     $('#go').disabled = true; const have = new Set(books.map(b => norm(b.title) + '|' + norm(b.author))); let n = 0; const now = Date.now();
-    for (const b of l) { const k = norm(b.title) + '|' + norm(b.author); if (have.has(k)) continue; have.add(k); await put('books', {...b, id: uid(), state: st, cover: '', genre: '', like: '', from: '', why: '', prio: st === 'deseo' ? 2 : 0, created: now - n, moved: now - n}); n++; }
+    for (const b of l) { const k = norm(b.title) + '|' + norm(b.author); if (have.has(k)) continue; have.add(k); await put('books', {...b, id: uid(), state: st, cover: '', genre: '', from: '', why: '', prio: st === 'deseo' ? 2 : 0, created: now - n, moved: now - n}); n++; }
     F = noFilter(); close(true); if (st === 'deseo') ui.tab = 'deseos'; else { ui.tab = 'libros'; ui.libros = ''; } render();
     toast(`${plural(n, 'añadido', 'añadidos')}${l.length > n ? `, ${l.length - n} ya estaban` : ''}. Buscando portadas…`); fillCovers();
   });
@@ -487,6 +542,7 @@ document.addEventListener('click', e => {
   else if (t.id === 'filter') filterSheet();
   else if ('check' in x) checkSheet();
   else if ('retry' in x) guard(retryCovers)();
+  else if ('unrated' in x) { F = {...noFilter(), score: ['-']}; ui.libros = 'leido'; ui.tab = 'libros'; ui.q = $('#q').value = ''; render(); scrollTo(0, 0); }
   else if ('clear' in x) { F = noFilter(); ui.libros = ''; render(); }
 });
 const dirty = () => current?.kind === 'book' && JSON.stringify(current.d) !== current.orig;

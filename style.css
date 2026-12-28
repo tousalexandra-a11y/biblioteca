@@ -65,3 +65,4 @@ section{margin-top:36px}section h2{margin-bottom:14px}section p{margin:0}section
 #work{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;margin-top:10px;padding:4px 16px;border-radius:16px;background:var(--relleno);font-size:14px}
 #work span{flex:1}#work .txt{flex:none}
 .check{list-style:none;padding:0;margin:18px 0 0}.check li{display:flex;gap:12px;padding:10px 0;border-bottom:1px solid var(--linea);font-size:15px}.check b{width:18px;flex:none;text-align:center}.check .mal{color:var(--rojo)}
+.pic{margin-top:12px;width:100%}#shot{display:grid;grid-template-columns:88px 1fr;gap:14px;margin-top:16px;align-items:start}#shot img{width:88px;max-height:170px;object-fit:cover;object-position:top;border-radius:12px}#shot p{margin:0 0 8px;font-size:14px}#lines .chip{white-space:normal;text-align:left;flex:0 1 auto;padding:8px 14px;font-size:14px;line-height:1.2}
