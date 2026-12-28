@@ -86,7 +86,7 @@ function matches(b, r) { // 3: título y autor; 2: con subtítulo; 1: título ca
   const x = words(a), y = words(t);
   return x.length > 2 && x.filter(w => y.includes(w)).length / x.length >= .75 ? 1 : 0;
 }
-const sleep = ms => new Promise(ok => setTimeout(ok, ms));
+const sleep = ms => new Promise(ok => setTimeout(ok, Math.max(0, ms)));
 async function findCover(b) {
   let online = false;
   for (const q of [`${b.title} ${b.author || ''}`, b.title, `${b.title.split(/[,:(]/)[0]} ${surname(b.author || '')}`]) {
