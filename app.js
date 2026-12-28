@@ -131,10 +131,10 @@ async function photo(file) {
 }
 
 /* ---------- Pantallas ---------- */
-const ui = {tab: 'libros', libros: 'leido', deseos: '', notas: '', cifras: '', q: '', sort: {libros: 'new', deseos: 'prio'}};
+const ui = {tab: 'libros', libros: '', deseos: '', notas: '', cifras: '', q: '', sort: {libros: 'new', deseos: 'prio'}};
 const noFilter = () => ({like: [], score: [], genre: [], year: [], author: '', notes: false});
 let F = noFilter();
-const nFilters = () => F.like.length + F.score.length + F.genre.length + F.year.length + !!F.author + F.notes;
+const nFilters = () => !!ui.libros + F.like.length + F.score.length + F.genre.length + F.year.length + !!F.author + F.notes;
 const has = (l, v) => !l.length || l.includes(v || '-'); // '-' es «sin dato»
 const passes = b => has(F.like, b.state === 'porleer' ? '' : b.like) && has(F.score, b.state === 'porleer' || score(b) === null ? '' : String(score(b))) && has(F.genre, norm(b.genre))
   && has(F.year, b.state === 'leido' ? (b.finished || '').slice(0, 4) : '') && (!F.author || norm(b.author) === F.author) && (!F.notes || notes.some(n => n.book === b.id));
@@ -160,12 +160,12 @@ const tile = b => { const m = mark(b); return `<button class="bk" data-book="${e
 function render() {
   const t = ui.tab, q = norm(ui.q);
   $('#title').innerHTML = TITLES[t];
+  const mine = books.filter(b => b.state !== 'deseo' && passes(b) && found(b));
   const own = books.filter(b => b.state !== 'deseo').length, num = t === 'libros' || t === 'cifras' ? own : t === 'deseos' ? books.length - own : notes.length;
-  $('#count').textContent = `${num} ${t === 'notas' ? (num === 1 ? 'nota' : 'notas') : num === 1 ? 'libro' : 'libros'}`;
+  const shown = mine.filter(b => !ui.libros || b.state === ui.libros).length;
+  $('#count').textContent = `${t === 'libros' && shown < num ? shown + ' de ' : ''}${num} ${t === 'notas' ? (num === 1 ? 'nota' : 'notas') : num === 1 ? 'libro' : 'libros'}`;
   document.querySelectorAll('nav [data-tab]').forEach(b => b.dataset.tab === t ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
-  const mine = books.filter(b => b.state !== 'deseo' && passes(b) && found(b)), count = s => mine.filter(b => b.state === s).length;
-  $('#seg').innerHTML = t === 'cifras' ? '' : t === 'libros' ? chips({'': `Todos ${mine.length}`, leido: `Leídos ${count('leido')}`, medias: `A medias ${count('medias')}`, porleer: `Sin leer ${count('porleer')}`}, ui.libros, 'data-seg')
-    : t === 'notas' ? chips({'': 'Todo', frase: 'Frases', nota: 'Notas', referencia: 'Referencias'}, ui.notas, 'data-seg')
+  $('#seg').innerHTML = t === 'cifras' || t === 'libros' ? '' : t === 'notas' ? chips({'': 'Todo', frase: 'Frases', nota: 'Notas', referencia: 'Referencias'}, ui.notas, 'data-seg')
     : (g => g.length > 1 ? chips(Object.fromEntries([['', 'Todos'], ...g.map(x => [x, x])]), g.includes(ui.deseos) ? ui.deseos : (ui.deseos = ''), 'data-seg') : (ui.deseos = '', ''))([...new Set(books.filter(b => b.state === 'deseo' && b.genre).map(b => b.genre))].sort());
   $('.find').hidden = t === 'cifras';
   if (t === 'cifras') { main.innerHTML = stats(); return; }
@@ -186,8 +186,7 @@ function render() {
       : s === 'prio' ? (b.prio || 0) - (a.prio || 0) || b.created - a.created : (b.moved || b.created) - (a.moved || a.created));
   if (!l.length) {
     main.innerHTML = t === 'libros' && nFilters() ? empty('Ningún libro con estos filtros', 'Prueba a quitar alguno.', '<button class="btn" data-clear>Quitar filtros</button>') : q ? none : t === 'deseos' ? empty('¿Qué te apetece leer?', 'Apunta el libro, quién te lo descubrió y por qué lo quieres.', add)
-      : ui.libros === 'leido' || !ui.libros ? empty('Tu estantería está vacía', 'Añade un libro y buscaremos su portada.', add + '<p></p><button class="btn alt" data-bulk>Pegar una lista de libros</button>')
-      : ui.libros === 'medias' ? empty('Nada a medias', 'Los libros que dejes sin terminar aparecerán aquí.') : empty('Nada pendiente en casa', 'Aquí van los libros que tienes pero aún no has leído.');
+      : empty('Tu estantería está vacía', 'Añade un libro y buscaremos su portada.', add + '<p></p><button class="btn alt" data-bulk>Pegar una lista de libros</button>');
     return;
   }
   main.innerHTML = t === 'libros'
@@ -336,7 +335,7 @@ ${d.id ? `<div class="f">Frases y notas</div>${own.map(n => noteHTML(n)).join(''
     if (!old && books.some(x => norm(x.title) === norm(b.title) && norm(x.author) === norm(b.author))) toast('Ojo, ya tenías este libro. Lo he añadido igualmente.');
     else toast(old ? 'Guardado' : `Añadido: ${STATES[b.state].toLowerCase()}`);
     await put('books', b); close(true);
-    if (ui.tab !== 'cifras' || !old) { if (b.state === 'deseo') ui.tab = 'deseos'; else { ui.tab = 'libros'; if (ui.libros) ui.libros = b.state; } }
+    if (ui.tab !== 'cifras' || !old) { if (b.state === 'deseo') ui.tab = 'deseos'; else { ui.tab = 'libros'; if (!old && ui.libros !== b.state) ui.libros = ''; } }
     render(); fillCovers();
   });
   if (d.id) $('#del').onclick = guard(async () => {
@@ -377,7 +376,7 @@ function bulkSheet() {
     const l = parseList($('#lst').value); if (!l.length) { $('#bm').textContent = 'Pega al menos un libro.'; return; }
     $('#go').disabled = true; const have = new Set(books.map(b => norm(b.title) + '|' + norm(b.author))); let n = 0; const now = Date.now();
     for (const b of l) { const k = norm(b.title) + '|' + norm(b.author); if (have.has(k)) continue; have.add(k); await put('books', {...b, id: uid(), state: st, cover: '', genre: '', like: '', from: '', why: '', prio: st === 'deseo' ? 2 : 0, created: now - n, moved: now - n}); n++; }
-    F = noFilter(); close(true); if (st === 'deseo') ui.tab = 'deseos'; else { ui.tab = 'libros'; ui.libros = st; } render();
+    F = noFilter(); close(true); if (st === 'deseo') ui.tab = 'deseos'; else { ui.tab = 'libros'; ui.libros = ''; } render();
     toast(`${n} añadidos${l.length > n ? `, ${l.length - n} ya estaban` : ''}. Buscando portadas…`); fillCovers();
   });
 }
@@ -420,7 +419,7 @@ document.addEventListener('click', e => {
   else if (t.id === 'add') ui.tab === 'notas' ? noteSheet({}) : addSheet(ui.tab === 'deseos' ? 'deseo' : ui.libros || 'leido');
   else if (t.id === 'more') moreSheet();
   else if (t.id === 'filter') filterSheet();
-  else if ('clear' in x) { F = noFilter(); render(); }
+  else if ('clear' in x) { F = noFilter(); ui.libros = ''; render(); }
 });
 const dirty = () => current?.kind === 'book' && JSON.stringify(current.d) !== current.orig;
 sheet.addEventListener('cancel', e => { e.preventDefault(); close(); });
