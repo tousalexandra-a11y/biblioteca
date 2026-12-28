@@ -1,7 +1,7 @@
 // La app abre sin conexión; las portadas vistas quedan guardadas.
-const APP = 'app-2', IMG = 'portadas';
+const APP = 'app-3', IMG = 'portadas';
 const SHELL = ['./', 'style.css', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png'];
-self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(APP).then(c => c.addAll(SHELL))); });
+self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(APP).then(c => c.addAll(SHELL.map(u => new Request(u, {cache: 'reload'}))))); });
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== APP && x !== IMG).map(x => caches.delete(x)))).then(() => clients.claim())));
 self.addEventListener('fetch', e => {
   const r = e.request, u = new URL(r.url);
@@ -13,7 +13,7 @@ self.addEventListener('fetch', e => {
   })());
   else if (u.origin === location.origin) e.respondWith((async () => {
     const c = await caches.open(APP);
-    try { const f = await fetch(r); if (f.ok) e.waitUntil(c.put(r, f.clone())); return f; }
+    try { const f = await fetch(r.url, {cache: 'no-cache'}); if (f.ok) e.waitUntil(c.put(r, f.clone())); return f; }
     catch { return (await c.match(r, {ignoreSearch: true})) || (r.mode === 'navigate' && await c.match('./')) || Response.error(); }
   })());
 });
