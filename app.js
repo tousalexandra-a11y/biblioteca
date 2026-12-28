@@ -40,18 +40,25 @@ const guard = fn => async (...a) => {
 
 /* ---------- Portadas ---------- */
 const timeout = ms => { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; };
-let lastApple = 0;
-function apple(q) { // API pública de Apple Books; se consulta por JSONP, como documenta Apple
+let lastApple = 0, applePath = 0;
+// En el iPhone, Apple desvía /search a la app Música cuando la consulta lleva «media»: se pide solo con «entity»
+// y, si aun así falla, con la ruta alternativa //search.
+const APPLE = ['https://itunes.apple.com/search?', 'https://itunes.apple.com//search?'];
+function appleAsk(base, q) { // JSONP, como documenta Apple
   return new Promise((ok, ko) => {
     const cb = 'ap' + uid(), s = document.createElement('script');
     const end = f => v => { clearTimeout(t); s.remove(); window[cb] = () => {}; f(v); };
-    const t = setTimeout(end(ko), 9000);
+    const t = setTimeout(end(ko), 7000);
     window[cb] = end(d => ok((d.results || []).filter(r => r.trackName).map(r => ({title: r.trackName, author: r.artistName || '',
       cover: String(r.artworkUrl100 || '').replace(/\/\d+x\d+bb/, '/600x600bb')}))));
     s.onerror = end(ko); lastApple = Date.now();
-    s.src = 'https://itunes.apple.com/search?' + new URLSearchParams({term: q, media: 'ebook', country: 'es', limit: 12, callback: cb});
+    s.src = base + new URLSearchParams({term: q, entity: 'ebook', country: 'es', limit: 12, callback: cb});
     document.head.append(s);
   });
+}
+async function apple(q) {
+  try { return await appleAsk(APPLE[applePath], q); }
+  catch { const other = 1 - applePath, l = await appleAsk(APPLE[other], q); applePath = other; return l; }
 }
 async function openlib(q) {
   const r = await fetch('https://openlibrary.org/search.json?' + new URLSearchParams({q, lang: 'es', limit: 12, fields: 'title,author_name,cover_i,editions,editions.title,editions.cover_i'}), {signal: timeout(9000)});
@@ -75,7 +82,7 @@ async function search(q) {
     const k = b.cover || norm(b.title + b.author);
     if (!seen.has(k)) { seen.add(k); out.push(b); }
   }
-  return {failed, out};
+  return {failed, out, apple: all[0].status === 'fulfilled'};
 }
 const words = s => norm(s).split(' ').filter(w => w.length > 2);
 function matches(b, r) { // 3: título y autor; 2: con subtítulo; 1: título casi igual; 0: no es
@@ -87,30 +94,50 @@ function matches(b, r) { // 3: título y autor; 2: con subtítulo; 1: título ca
   return x.length > 2 && x.filter(w => y.includes(w)).length / x.length >= .75 ? 1 : 0;
 }
 const sleep = ms => new Promise(ok => setTimeout(ok, Math.max(0, ms)));
-async function findCover(b) {
-  let online = false;
-  for (const q of [`${b.title} ${b.author || ''}`, b.title, `${b.title.split(/[,:(]/)[0]} ${surname(b.author || '')}`]) {
-    if (!words(b.author).length) return ''; // hay muchos libros con el mismo título: mejor que la elija la persona
+async function findCover(b) { // cover: '' si no hay; sure: el catálogo principal ha contestado; null: sin conexión
+  if (!words(b.author).length) return {cover: '', sure: true}; // hay muchos libros con el mismo título: mejor que la elija la persona
+  let online = false, sure = true;
+  for (const q of [`${b.title} ${b.author}`, b.title, `${b.title.split(/[,:(]/)[0]} ${surname(b.author)}`]) {
     await sleep(3200 - (Date.now() - lastApple)); // Apple admite unas 20 consultas por minuto
-    const {failed, out} = await search(q.trim());
-    online ||= !failed;
-    for (const n of [3, 2, 1]) { const hit = out.find(r => r.cover && matches(b, r) === n); if (hit) return hit.cover; }
+    const r = await search(q.trim());
+    online ||= !r.failed; sure &&= r.apple;
+    for (const n of [3, 2, 1]) { const hit = r.out.find(x => x.cover && matches(b, x) === n); if (hit) return {cover: hit.cover, sure: true}; }
+    if (r.failed) return null;
   }
-  return online ? '' : null;
+  return online ? {cover: '', sure} : null;
 }
-const TRIED = 2; // al mejorar el buscador se sube este número y se reintentan las que faltan
+const TRIED = 3; // al mejorar el buscador se sube este número y se reintentan las que faltan
+const NEVER = 99; // portada quitada a mano: no se vuelve a buscar sola
 let busy = false;
+const skipped = new Set();
+const work = (text, retry) => { const w = $('#work'); w.hidden = !text; w.innerHTML = text ? `<span>${esc(text)}</span>${retry ? '<button class="txt" data-retry>Reintentar</button>' : ''}` : ''; };
+const pending = () => books.filter(b => !b.cover && (+b.tried || 0) < TRIED && !skipped.has(b.id));
 async function fillCovers() { // completa en segundo plano las portadas que falten
-  if (busy || !navigator.onLine) return; busy = true;
+  if (busy || !pending().length) return;
+  if (!navigator.onLine) return work('Sin conexión: las portadas se buscarán después.', true);
+  busy = true; let got = 0, done = 0, unsure = 0, cut = false;
   try {
-    let next;
-    while ((next = books.find(b => !b.cover && b.tried !== TRIED))) {
-      const c = await findCover(next);
-      if (c === null) break; // sin conexión: se reintenta al volver a abrir
+    let l;
+    while ((l = pending()).length) {
+      work(`Buscando portadas: ${done + 1} de ${done + l.length}`);
+      const next = l[0], r = await findCover(next);
+      if (!r) { cut = true; break; }
+      done++; if (r.cover) got++; if (!r.sure) unsure++;
+      skipped.add(next.id);
       const now = books.find(b => b.id === next.id);
-      if (now && !now.cover) { await put('books', {...now, cover: c, tried: TRIED}); render(); }
+      if (now && !now.cover && (r.cover || r.sure)) { await put('books', {...now, cover: r.cover, tried: TRIED}); if (r.cover) render(); }
     }
-  } catch (e) { console.error(e); } finally { busy = false; }
+  } catch (e) { console.error(e); cut = true; } finally { busy = false; }
+  if (cut) work('No he podido consultar los catálogos de portadas.', true);
+  else if (unsure) work(`${got} portadas encontradas. Un catálogo no ha respondido.`, true);
+  else { work(''); if (done > 1) toast(`${got} de ${done} portadas encontradas`); }
+}
+async function retryCovers() {
+  if (busy) return toast('Ya las estoy buscando. Deja la app abierta.');
+  skipped.clear(); const l = books.filter(b => !b.cover);
+  for (const b of l) await put('books', {...b, tried: 0});
+  if (!l.length) return toast('Todos tienen portada');
+  fillCovers();
 }
 const safe = u => /^(https:\/\/|data:image\/)/.test(u || '') ? u : '';
 function cover(b) {
@@ -324,7 +351,7 @@ ${d.id ? `<div class="f">Frases y notas</div>${own.map(n => noteHTML(n)).join(''
     p.innerHTML = l.map((x, i) => `<button type="button" data-i="${i}" aria-pressed="${x.cover === d.cover}" aria-label="${esc(x.title)}">${cover(x)}</button>`).join('');
     p.onclick = e => { const b = e.target.closest('[data-i]'); if (!b) return; d.cover = l[b.dataset.i].cover; draw(); p.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); };
   };
-  $('#nocv').onclick = () => { d.cover = ''; d.tried = TRIED; draw(); };
+  $('#nocv').onclick = () => { d.cover = ''; d.tried = NEVER; draw(); };
   $('#file').onchange = async e => { const f = e.target.files[0]; if (f) try { d.cover = await photo(f); draw(); } catch { $('#cmsg').textContent = 'No se ha podido abrir esa foto.'; } };
   form.onsubmit = guard(async e => {
     e.preventDefault(); d.title = d.title.trim(); if (!d.title) return;
@@ -377,12 +404,12 @@ function bulkSheet() {
     $('#go').disabled = true; const have = new Set(books.map(b => norm(b.title) + '|' + norm(b.author))); let n = 0; const now = Date.now();
     for (const b of l) { const k = norm(b.title) + '|' + norm(b.author); if (have.has(k)) continue; have.add(k); await put('books', {...b, id: uid(), state: st, cover: '', genre: '', like: '', from: '', why: '', prio: st === 'deseo' ? 2 : 0, created: now - n, moved: now - n}); n++; }
     F = noFilter(); close(true); if (st === 'deseo') ui.tab = 'deseos'; else { ui.tab = 'libros'; ui.libros = ''; } render();
-    toast(`${n} añadidos${l.length > n ? `, ${l.length - n} ya estaban` : ''}. Buscando portadas…`); fillCovers();
+    toast(`${plural(n, 'añadido', 'añadidos')}${l.length > n ? `, ${l.length - n} ya estaban` : ''}. Buscando portadas…`); fillCovers();
   });
 }
 function moreSheet() {
   current = {kind: 'more', d: 0, orig: '0'}; const last = +localStorage.getItem('backup');
-  show(`${bar('Tus datos')}<div class="in"><p style="margin-top:0">Todo se guarda solo en este iPhone. Haz una copia de vez en cuando: si borras la app, se pierde lo que no hayas copiado.</p><p class="soft">${last ? 'Última copia: ' + new Date(last).toLocaleDateString('es', {day: 'numeric', month: 'long', year: 'numeric'}) : 'Aún no has hecho ninguna copia.'}</p><div class="acts"><button class="btn" id="exp">Guardar copia</button><label class="btn alt" style="display:inline-flex;align-items:center">Recuperar copia<input type="file" id="imp" accept=".json,application/json" hidden></label></div><div class="acts"><button class="btn alt" data-bulk>Pegar una lista de libros</button><button class="btn alt" id="retry">Buscar portadas que faltan</button></div><p id="mm" role="status"></p></div>`);
+  show(`${bar('Tus datos')}<div class="in"><p style="margin-top:0">Todo se guarda solo en este dispositivo. Haz una copia de vez en cuando: si borras la app, se pierde lo que no hayas copiado. La copia también sirve para pasar tus libros, notas y portadas a otro dispositivo.</p><p class="soft">${last ? 'Última copia: ' + new Date(last).toLocaleDateString('es', {day: 'numeric', month: 'long', year: 'numeric'}) : 'Aún no has hecho ninguna copia.'}</p><div class="acts"><button class="btn" id="exp">Guardar copia</button><label class="btn alt" style="display:inline-flex;align-items:center">Recuperar copia<input type="file" id="imp" accept=".json,application/json" hidden></label></div><div class="acts"><button class="btn alt" data-bulk>Pegar una lista de libros</button><button class="btn alt" id="retry">Buscar portadas que faltan</button></div><p id="mm" role="status"></p></div>`);
   $('#exp').onclick = async () => {
     const d = new Date(), name = `biblioteca-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.json`;
     const f = new File([JSON.stringify({app: 'biblioteca', v: 1, books, notes})], name, {type: 'application/json'});
@@ -397,11 +424,18 @@ function moreSheet() {
     try {
       const j = JSON.parse(await f.text()); if (j.app !== 'biblioteca' || !Array.isArray(j.books) || !Array.isArray(j.notes)) throw 0;
       const bs = j.books.filter(b => b && typeof b.id === 'string' && b.title && STATES[b.state]), ns = j.notes.filter(n => n && typeof n.id === 'string' && n.text && TYPES[n.type]);
-      for (const b of bs) await put('books', {...b, title: String(b.title), prio: PRIO[b.prio] ? +b.prio : 0}); for (const n of ns) await put('notes', n);
-      close(true); render(); toast(`Recuperados ${bs.length} libros y ${ns.length} notas`);
+      const ids = new Map(), key = b => norm(b.title) + '|' + norm(b.author), free = [...books]; let added = 0; // free: los de aquí que aún no se han emparejado
+      for (const b of bs) { // si el libro ya está aquí se actualiza con lo que traiga la copia, no se duplica
+        const old = free.find(x => x.id === b.id) || free.find(x => key(x) === key(b) && !bs.some(y => y.id === x.id)), full = Object.fromEntries(Object.entries(b).filter(([, v]) => v !== '' && v !== null));
+        if (old) free.splice(free.indexOf(old), 1); else added++;
+        ids.set(b.id, old ? old.id : b.id);
+        await put('books', {...b, ...old, ...full, id: ids.get(b.id), title: String(b.title), prio: PRIO[b.prio] ? +b.prio : 0});
+      }
+      for (const n of ns) await put('notes', {...n, book: ids.get(n.book) || n.book || ''});
+      close(true); render(); toast(`${plural(added, 'libro añadido', 'libros añadidos')} y ${bs.length - added} actualizados`); fillCovers();
     } catch { $('#mm').textContent = 'Ese archivo no es una copia de tu biblioteca.'; }
   };
-  $('#retry').onclick = guard(async () => { const l = books.filter(b => !b.cover); for (const b of l) await put('books', {...b, tried: 0}); close(true); toast(l.length ? `Buscando ${l.length} portadas…` : 'Todos tienen portada'); fillCovers(); });
+  $('#retry').onclick = guard(async () => { close(true); scrollTo(0, 0); await retryCovers(); });
 }
 
 /* ---------- Eventos ---------- */
@@ -419,6 +453,7 @@ document.addEventListener('click', e => {
   else if (t.id === 'add') ui.tab === 'notas' ? noteSheet({}) : addSheet(ui.tab === 'deseos' ? 'deseo' : ui.libros || 'leido');
   else if (t.id === 'more') moreSheet();
   else if (t.id === 'filter') filterSheet();
+  else if ('retry' in x) guard(retryCovers)();
   else if ('clear' in x) { F = noFilter(); ui.libros = ''; render(); }
 });
 const dirty = () => current?.kind === 'book' && JSON.stringify(current.d) !== current.orig;
