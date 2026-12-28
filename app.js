@@ -1,4 +1,5 @@
 'use strict';
+const VERSION = 8; // se ve en el menú; subir junto con APP en sw.js
 const $ = s => document.querySelector(s), main = $('#main'), sheet = $('#sheet'), box = $('#body');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -41,24 +42,27 @@ const guard = fn => async (...a) => {
 /* ---------- Portadas ---------- */
 const timeout = ms => { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; };
 let lastApple = 0, applePath = 0;
-// En el iPhone, Apple desvía /search a la app Música cuando la consulta lleva «media»: se pide solo con «entity»
-// y, si aun así falla, con la ruta alternativa //search.
-const APPLE = ['https://itunes.apple.com/search?', 'https://itunes.apple.com//search?'];
+// En el iPhone, Apple desvía /search a otra app en algunas consultas: se prueban varias direcciones del mismo buscador
+// y se recuerda la que contesta.
+const APPLE = ['https://itunes.apple.com/search?', 'https://itunes.apple.com//search?', 'https://itunes.apple.com/WebObjects/MZStoreServices.woa/ws/wsSearch?'];
 function appleAsk(base, q) { // JSONP, como documenta Apple
   return new Promise((ok, ko) => {
     const cb = 'ap' + uid(), s = document.createElement('script');
     const end = f => v => { clearTimeout(t); s.remove(); window[cb] = () => {}; f(v); };
-    const t = setTimeout(end(ko), 7000);
+    const t = setTimeout(() => end(ko)(Error('sin respuesta')), 7000);
     window[cb] = end(d => ok((d.results || []).filter(r => r.trackName).map(r => ({title: r.trackName, author: r.artistName || '',
       cover: String(r.artworkUrl100 || '').replace(/\/\d+x\d+bb/, '/600x600bb')}))));
-    s.onerror = end(ko); lastApple = Date.now();
+    s.onerror = () => end(ko)(Error('bloqueado o desviado')); lastApple = Date.now();
     s.src = base + new URLSearchParams({term: q, entity: 'ebook', country: 'es', limit: 12, callback: cb});
     document.head.append(s);
   });
 }
 async function apple(q) {
-  try { return await appleAsk(APPLE[applePath], q); }
-  catch { const other = 1 - applePath, l = await appleAsk(APPLE[other], q); applePath = other; return l; }
+  let err;
+  for (const i of [applePath, ...APPLE.keys()].filter((x, n, l) => l.indexOf(x) === n)) {
+    try { const l = await appleAsk(APPLE[i], q); applePath = i; return l; } catch (e) { err = e; }
+  }
+  throw err;
 }
 async function openlib(q) {
   const r = await fetch('https://openlibrary.org/search.json?' + new URLSearchParams({q, lang: 'es', limit: 12, fields: 'title,author_name,cover_i,editions,editions.title,editions.cover_i'}), {signal: timeout(9000)});
@@ -110,7 +114,7 @@ const TRIED = 3; // al mejorar el buscador se sube este número y se reintentan 
 const NEVER = 99; // portada quitada a mano: no se vuelve a buscar sola
 let busy = false;
 const skipped = new Set();
-const work = (text, retry) => { const w = $('#work'); w.hidden = !text; w.innerHTML = text ? `<span>${esc(text)}</span>${retry ? '<button class="txt" data-retry>Reintentar</button>' : ''}` : ''; };
+const work = (text, retry) => { const w = $('#work'); w.hidden = !text; w.innerHTML = text ? `<span>${esc(text)}</span>${retry ? '<button class="txt" data-check>Ver qué falla</button><button class="txt" data-retry>Reintentar</button>' : ''}` : ''; };
 const pending = () => books.filter(b => !b.cover && (+b.tried || 0) < TRIED && !skipped.has(b.id));
 async function fillCovers() { // completa en segundo plano las portadas que falten
   if (busy || !pending().length) return;
@@ -409,7 +413,7 @@ function bulkSheet() {
 }
 function moreSheet() {
   current = {kind: 'more', d: 0, orig: '0'}; const last = +localStorage.getItem('backup');
-  show(`${bar('Tus datos')}<div class="in"><p style="margin-top:0">Todo se guarda solo en este dispositivo. Haz una copia de vez en cuando: si borras la app, se pierde lo que no hayas copiado. La copia también sirve para pasar tus libros, notas y portadas a otro dispositivo.</p><p class="soft">${last ? 'Última copia: ' + new Date(last).toLocaleDateString('es', {day: 'numeric', month: 'long', year: 'numeric'}) : 'Aún no has hecho ninguna copia.'}</p><div class="acts"><button class="btn" id="exp">Guardar copia</button><label class="btn alt" style="display:inline-flex;align-items:center">Recuperar copia<input type="file" id="imp" accept=".json,application/json" hidden></label></div><div class="acts"><button class="btn alt" data-bulk>Pegar una lista de libros</button><button class="btn alt" id="retry">Buscar portadas que faltan</button></div><p id="mm" role="status"></p></div>`);
+  show(`${bar('Tus datos')}<div class="in"><p style="margin-top:0">Todo se guarda solo en este dispositivo. Haz una copia de vez en cuando: si borras la app, se pierde lo que no hayas copiado. La copia también sirve para pasar tus libros, notas y portadas a otro dispositivo.</p><p class="soft">${last ? 'Última copia: ' + new Date(last).toLocaleDateString('es', {day: 'numeric', month: 'long', year: 'numeric'}) : 'Aún no has hecho ninguna copia.'}</p><div class="acts"><button class="btn" id="exp">Guardar copia</button><label class="btn alt" style="display:inline-flex;align-items:center">Recuperar copia<input type="file" id="imp" accept=".json,application/json" hidden></label></div><div class="acts"><button class="btn alt" data-bulk>Pegar una lista de libros</button><button class="btn alt" id="retry">Buscar portadas que faltan</button><button class="btn alt" data-check>Comprobar buscadores</button></div><p id="mm" role="status"></p><p class="soft">Versión ${VERSION}</p></div>`);
   $('#exp').onclick = async () => {
     const d = new Date(), name = `biblioteca-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.json`;
     const f = new File([JSON.stringify({app: 'biblioteca', v: 1, books, notes})], name, {type: 'application/json'});
@@ -438,6 +442,34 @@ function moreSheet() {
   $('#retry').onclick = guard(async () => { close(true); scrollTo(0, 0); await retryCovers(); });
 }
 
+/* ---------- Comprobación de los buscadores ---------- */
+async function checkSheet() {
+  current = {kind: 'check', d: 0, orig: '0'};
+  const b = pending().find(x => x.author) || books.find(x => !x.cover && x.author) || {title: 'Patria', author: 'Fernando Aramburu'}, q = `${b.title} ${b.author}`;
+  show(`${bar('Comprobar buscadores')}<div class="in"><p style="margin-top:0">Pruebo cada catálogo desde este dispositivo con «${esc(b.title)}». Tarda menos de un minuto.</p><ul class="check" id="ck"></ul><div class="acts"><button class="btn" id="cc" hidden>Copiar resultado</button></div></div>`);
+  const ul = $('#ck'), lines = [], sec = t => ((Date.now() - t) / 1000).toFixed(1).replace('.', ',') + ' s';
+  const add = (ok, name, text) => { lines.push(`${ok === null ? '·' : ok ? 'SÍ' : 'NO'} ${name}: ${text}`); if (ul.isConnected) ul.insertAdjacentHTML('beforeend', `<li><b class="${ok === false ? 'mal' : ''}">${ok === null ? '·' : ok ? '✓' : '✕'}</b><span><strong>${esc(name)}</strong><br>${esc(text)}</span></li>`); };
+  const ios = navigator.userAgent.match(/(?:iPhone )?OS ([\d_]+)/), ver = navigator.userAgent.match(/Version\/([\d.]+)/);
+  add(null, 'App', `versión ${VERSION}, ${matchMedia('(display-mode: standalone)').matches || navigator.standalone ? 'desde el icono' : 'desde el navegador'}, ${ios ? 'iOS ' + ios[1].replace(/_/g, '.') : 'ordenador'}${ver ? ', Safari ' + ver[1] : ''}, ${navigator.onLine ? 'con' : 'sin'} conexión`);
+  add(null, 'Tus libros', `${books.length} en total, ${books.filter(x => x.cover).length} con portada, ${pending().length} pendientes de buscar`);
+  const img = {};
+  const ask = async (name, fn) => {
+    const t = Date.now();
+    try { const l = await fn(), c = l.filter(x => x.cover); if (c[0]) img[name.split(' (')[0]] ||= c[0].cover; add(true, name, `${plural(l.length, 'resultado', 'resultados')}, ${c.length} con portada, ${l.some(x => x.cover && matches(b, x)) ? 'incluye tu libro' : 'ninguno coincide con tu libro'} (${sec(t)})`); }
+    catch (e) { add(false, name, `${/^\d+$/.test(e?.message) ? 'error ' + e.message : e?.message || e?.name || 'no responde'} (${sec(t)})`); }
+  };
+  for (const [i, u] of APPLE.entries()) await ask(`Apple (vía ${i + 1})`, () => appleAsk(u, q));
+  await ask('Open Library', () => openlib(q));
+  await ask('Google Libros', () => google(q));
+  for (const [name, u] of Object.entries(img)) {
+    const t = Date.now(), ok = await new Promise(f => { const x = new Image(); x.onload = () => f(x.naturalWidth > 9); x.onerror = () => f(false); setTimeout(() => f(false), 9000); x.src = u; });
+    add(ok, `Imagen de ${name}`, `${ok ? 'se ve' : 'no se carga'} (${sec(t)})`);
+  }
+  if (!ul.isConnected) return;
+  const c = $('#cc'); c.hidden = false;
+  c.onclick = async () => { try { await navigator.clipboard.writeText(lines.join('\n')); c.textContent = 'Copiado'; } catch { c.textContent = 'Haz una captura de pantalla'; } };
+}
+
 /* ---------- Eventos ---------- */
 document.addEventListener('click', e => {
   const t = e.target.closest('button'); if (!t) return; const x = t.dataset;
@@ -453,6 +485,7 @@ document.addEventListener('click', e => {
   else if (t.id === 'add') ui.tab === 'notas' ? noteSheet({}) : addSheet(ui.tab === 'deseos' ? 'deseo' : ui.libros || 'leido');
   else if (t.id === 'more') moreSheet();
   else if (t.id === 'filter') filterSheet();
+  else if ('check' in x) checkSheet();
   else if ('retry' in x) guard(retryCovers)();
   else if ('clear' in x) { F = noFilter(); ui.libros = ''; render(); }
 });
@@ -468,4 +501,10 @@ addEventListener('online', fillCovers);
     navigator.storage?.persist?.(); render(); fillCovers();
   } catch (e) { console.error(e); main.innerHTML = empty('No se puede guardar aquí', 'Abre la app fuera del modo privado de Safari.'); }
 })();
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator && location.protocol === 'https:') { // al publicar una versión nueva, la app se recarga sola
+  const had = !!navigator.serviceWorker.controller; let stale = false;
+  const refresh = () => { if (stale && !sheet.open) location.reload(); };
+  navigator.serviceWorker.register('sw.js', {updateViaCache: 'none'}).then(reg => document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); })).catch(console.error);
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) { stale = true; refresh(); } });
+  sheet.addEventListener('close', () => setTimeout(refresh, 8000)); // deja tiempo a «Deshacer» y «Recuperar»
+}

@@ -64,3 +64,4 @@ section{margin-top:36px}section h2{margin-bottom:14px}section p{margin:0}section
 @media(prefers-reduced-motion:no-preference){.btn,.chip,.bk,.round{transition:transform .18s,background-color .18s}.btn:active,.chip:active,.bk:active,.round:active{transform:scale(.97)}dialog[open]{animation:sube .34s cubic-bezier(.2,.8,.2,1)}@keyframes sube{from{transform:translateY(60%)}}}
 #work{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;margin-top:10px;padding:4px 16px;border-radius:16px;background:var(--relleno);font-size:14px}
 #work span{flex:1}#work .txt{flex:none}
+.check{list-style:none;padding:0;margin:18px 0 0}.check li{display:flex;gap:12px;padding:10px 0;border-bottom:1px solid var(--linea);font-size:15px}.check b{width:18px;flex:none;text-align:center}.check .mal{color:var(--rojo)}
