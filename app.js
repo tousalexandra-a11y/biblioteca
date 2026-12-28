@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = 10; // se ve en el menú; subir junto con APP en sw.js
+const VERSION = 11; // se ve en el menú; subir junto con APP en sw.js
 const $ = s => document.querySelector(s), main = $('#main'), sheet = $('#sheet'), box = $('#body');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -10,7 +10,7 @@ const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 
 const month = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 const PRIO = {3: 'Alta', 2: 'Media', 1: 'Baja'};
 const TYPES = {frase: 'Frase', nota: 'Nota', referencia: 'Referencia'};
-const GENRES = ['Novela', 'Ensayo', 'Biografía', 'Poesía', 'Teatro', 'Cómic', 'Autoayuda', 'Otro'];
+const GENRES = ['Novela', 'Ensayo', 'Biografía', 'Poesía', 'Teatro', 'Cómic', 'Negocios', 'Autoayuda', 'Otro'];
 const COLORS = ['#b20101', '#042044', '#8a6f3c', '#2b2b28', '#6b1414', '#3f4a5c', '#66655b', '#7a5230'];
 
 /* ---------- Datos: viven en este dispositivo (IndexedDB) ---------- */

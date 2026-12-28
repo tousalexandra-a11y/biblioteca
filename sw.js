@@ -1,5 +1,5 @@
 // La app abre sin conexión; las portadas vistas quedan guardadas.
-const APP = 'app-10', IMG = 'portadas', LECTOR = 'lector-1';
+const APP = 'app-11', IMG = 'portadas', LECTOR = 'lector-1';
 const SHELL = ['./', 'style.css', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(APP).then(c => c.addAll(SHELL.map(u => new Request(u, {cache: 'reload'}))))); });
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => ![APP, IMG, LECTOR].includes(x)).map(x => caches.delete(x)))).then(() => clients.claim())));
