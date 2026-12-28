@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = 9; // se ve en el menú; subir junto con APP en sw.js
+const VERSION = 10; // se ve en el menú; subir junto con APP en sw.js
 const $ = s => document.querySelector(s), main = $('#main'), sheet = $('#sheet'), box = $('#body');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -40,7 +40,12 @@ const guard = fn => async (...a) => {
 
 /* ---------- Portadas ---------- */
 const timeout = ms => { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; };
-let lastApple = 0, applePath = 0;
+let applePath = 0, googleOff = false;
+// Apple admite unas 20 consultas por minuto: se apuntan las últimas para no pasarse, también entre una apertura y otra
+let calls = []; try { calls = JSON.parse(localStorage.getItem('apple')) || []; } catch {}
+const recent = () => (calls = calls.filter(t => Date.now() - t < 60000 && t <= Date.now())).length;
+const note = () => { recent(); calls.push(Date.now()); try { localStorage.setItem('apple', JSON.stringify(calls)); } catch {} };
+async function slot() { while (recent() >= 15) await sleep(Math.min(3000, calls[0] + 60100 - Date.now())); await sleep(250); }
 // En el iPhone, Apple desvía /search a otra app en algunas consultas: se prueban varias direcciones del mismo buscador
 // y se recuerda la que contesta.
 const APPLE = ['https://itunes.apple.com/search?', 'https://itunes.apple.com//search?', 'https://itunes.apple.com/WebObjects/MZStoreServices.woa/ws/wsSearch?'];
@@ -51,7 +56,7 @@ function appleAsk(base, q) { // JSONP, como documenta Apple
     const t = setTimeout(() => end(ko)(Error('sin respuesta')), 7000);
     window[cb] = end(d => ok((d.results || []).filter(r => r.trackName).map(r => ({title: r.trackName, author: r.artistName || '',
       cover: String(r.artworkUrl100 || '').replace(/\/\d+x\d+bb/, '/600x600bb')}))));
-    s.onerror = () => end(ko)(Error('bloqueado o desviado')); lastApple = Date.now();
+    s.onerror = () => end(ko)(Error('bloqueado o desviado')); note();
     s.src = base + new URLSearchParams({term: q, entity: 'ebook', country: 'es', limit: 12, callback: cb});
     document.head.append(s);
   });
@@ -77,15 +82,22 @@ async function google(q) {
   return ((await r.json()).items || []).map(({volumeInfo: v}) => ({title: v.title, author: (v.authors || [])[0] || '',
     cover: (v.imageLinks?.thumbnail || '').replace('http:', 'https:').replace('&edge=curl', '')}));
 }
-async function search(q) {
-  const all = await Promise.allSettled([apple(q), openlib(q), google(q)]);
-  const failed = all.every(x => x.status === 'rejected'), seen = new Set(), out = [];
-  for (const b of all.flatMap(x => x.value || [])) {
-    if (!b.title) continue;
-    const k = b.cover || norm(b.title + b.author);
-    if (!seen.has(k)) { seen.add(k); out.push(b); }
-  }
-  return {failed, out, apple: all[0].status === 'fulfilled'};
+// Pregunta a todos a la vez. «partial» recibe lo que va llegando; si «enough» se cumple, no espera a los lentos.
+function search(q, {partial, enough} = {}) {
+  const from = [apple, openlib, ...(googleOff ? [] : [google])], lists = []; let left = from.length, fails = 0, ok = false, end = false;
+  const merge = () => {
+    const seen = new Set(), out = [];
+    for (const b of lists.flat()) {
+      if (!b?.title) continue;
+      const k = b.cover || norm(b.title + b.author);
+      if (!seen.has(k)) { seen.add(k); out.push(b); }
+    }
+    return out;
+  };
+  return new Promise(done => from.forEach((ask, i) => ask(q).then(l => { lists[i] = l; if (!i) ok = true; }, e => { fails++; if (ask === google && e.message === '429') googleOff = true; }).then(() => {
+    left--; if (end) return; const out = merge();
+    if (!left || enough?.(out)) { end = true; done({failed: fails === from.length, out, apple: ok}); } else if (out.length) partial?.(out);
+  })));
 }
 const words = s => norm(s).split(' ').filter(w => w.length > 2);
 function matches(b, r) { // 3: título y autor; 2: con subtítulo; 1: título casi igual; 0: no es
@@ -97,17 +109,18 @@ function matches(b, r) { // 3: título y autor; 2: con subtítulo; 1: título ca
   return x.length > 2 && x.filter(w => y.includes(w)).length / x.length >= .75 ? 1 : 0;
 }
 const sleep = ms => new Promise(ok => setTimeout(ok, Math.max(0, ms)));
+const bestCover = (b, l, min) => { for (let n = 3; n >= min; n--) { const hit = l.find(x => x.cover && matches(b, x) === n); if (hit) return hit.cover; } return ''; };
 async function findCover(b) { // cover: '' si no hay; sure: el catálogo principal ha contestado; null: sin conexión
   if (!words(b.author).length) return {cover: '', sure: true}; // hay muchos libros con el mismo título: mejor que la elija la persona
-  let online = false, sure = true;
+  let sure = true;
   for (const q of [`${b.title} ${b.author}`, b.title, `${b.title.split(/[,:(]/)[0]} ${surname(b.author)}`]) {
-    await sleep(3200 - (Date.now() - lastApple)); // Apple admite unas 20 consultas por minuto
-    const r = await search(q.trim());
-    online ||= !r.failed; sure &&= r.apple;
-    for (const n of [3, 2, 1]) { const hit = r.out.find(x => x.cover && matches(b, x) === n); if (hit) return {cover: hit.cover, sure: true}; }
+    await slot();
+    const r = await search(q.trim(), {enough: l => bestCover(b, l, 3)}), c = bestCover(b, r.out, 1);
+    if (c) return {cover: c, sure: true};
     if (r.failed) return null;
+    sure &&= r.apple;
   }
-  return online ? {cover: '', sure} : null;
+  return {cover: '', sure};
 }
 const TRIED = 3; // al mejorar el buscador se sube este número y se reintentan las que faltan
 const NEVER = 99; // portada quitada a mano: no se vuelve a buscar sola
@@ -115,30 +128,44 @@ let busy = false;
 const skipped = new Set();
 const work = (text, retry) => { const w = $('#work'); w.hidden = !text; w.innerHTML = text ? `<span>${esc(text)}</span>${retry ? '<button class="txt" data-check>Ver qué falla</button><button class="txt" data-retry>Reintentar</button>' : ''}` : ''; };
 const pending = () => books.filter(b => !b.cover && (+b.tried || 0) < TRIED && !skipped.has(b.id));
+let lastError = '';
 async function fillCovers() { // completa en segundo plano las portadas que falten
   if (busy || !pending().length) return;
   if (!navigator.onLine) return work('Sin conexión: las portadas se buscarán después.', true);
-  busy = true; let got = 0, done = 0, unsure = 0, cut = false;
+  busy = true; let got = 0, done = 0, unsure = 0, stop = false, quick = true;
+  const save = async (id, data) => { const now = books.find(b => b.id === id); if (now && !now.cover) { await put('books', {...now, ...data}); if (data.cover) { got++; render(); } } };
   try {
     let l;
     while ((l = pending()).length) {
-      work(`Buscando portadas: ${done + 1} de ${done + l.length}`);
+      work(`Buscando portadas: ${done + 1} de ${done + l.length}${got ? ` · ${got} ${got === 1 ? 'encontrada' : 'encontradas'}` : ''}${recent() >= 15 ? ' · pausa de unos segundos' : ''}`);
+      // Primera vuelta: una consulta rápida por libro, para que las fáciles salgan enseguida
+      const easy = quick && l.find(b => b.quick !== TRIED && words(b.author).length);
+      if (easy) {
+        await slot();
+        try {
+          const c = bestCover(easy, await apple(`${easy.title} ${easy.author}`), 2);
+          if (c) done++;
+          await save(easy.id, c ? {cover: c, tried: TRIED} : {quick: TRIED});
+          if (!byId(easy.id)) continue;
+        } catch (e) { lastError = `Apple: ${e?.message}`; if (recent() > 12) { work('El catálogo pide esperar un momento. Sigo enseguida…'); await sleep(20000); } else quick = false; }
+        continue;
+      }
+      // Segunda vuelta: las difíciles, con más consultas y en todos los catálogos
       const next = l[0], r = await findCover(next);
-      if (!r) { cut = true; break; }
-      done++; if (r.cover) got++; if (!r.sure) unsure++;
+      if (!r) { stop = true; lastError = 'ningún catálogo responde'; break; }
+      done++; if (!r.sure) unsure++;
       skipped.add(next.id);
-      const now = books.find(b => b.id === next.id);
-      if (now && !now.cover && (r.cover || r.sure)) { await put('books', {...now, cover: r.cover, tried: TRIED}); if (r.cover) render(); }
+      if (r.cover || r.sure) await save(next.id, {cover: r.cover, tried: TRIED});
     }
-  } catch (e) { console.error(e); cut = true; } finally { busy = false; }
-  if (cut) work('No he podido consultar los catálogos de portadas.', true);
+  } catch (e) { console.error(e); lastError = String(e?.message || e); stop = true; } finally { busy = false; }
+  if (stop) work('No he podido terminar de buscar las portadas.', true);
   else if (unsure) work(`${got} portadas encontradas. Un catálogo no ha respondido.`, true);
   else { work(''); if (done > 1) toast(`${got} de ${done} portadas encontradas`); }
 }
 async function retryCovers() {
   if (busy) return toast('Ya las estoy buscando. Deja la app abierta.');
   skipped.clear(); const l = books.filter(b => !b.cover);
-  for (const b of l) await put('books', {...b, tried: 0});
+  for (const b of l) await put('books', {...b, tried: 0, quick: 0});
   if (!l.length) return toast('Todos tienen portada');
   fillCovers();
 }
@@ -324,7 +351,7 @@ async function searchLines(lines) {
   const text = lines.map(l => l.text).join(' '), top = lines.slice(0, 4), out = []; let failed = true;
   const byY = l => [...l].sort((a, b) => a.y - b.y).map(x => x.text).join(' ');
   for (const q of [...new Set([byY(top.slice(0, 2)), byY(top.slice(0, 3)), top[0]?.text, top[1]?.text].filter(Boolean))]) {
-    const r = await search(q); failed &&= r.failed; out.push(...r.out);
+    const r = await search(q, {enough: l => l.some(b => overlap(b, text) >= 2.5)}); failed &&= r.failed; out.push(...r.out);
     if (r.failed || out.some(b => overlap(b, text) >= 2.5)) break;
   }
   const seen = new Set();
@@ -365,7 +392,8 @@ function addSheet(state) {
     clearTimeout(timer); const q = inp.value.trim(), me = ++run;
     if (q.length < 3) { res.innerHTML = msg.textContent = ''; return; }
     msg.textContent = 'Buscando…';
-    timer = setTimeout(async () => { const r = await search(q); if (me === run && res.isConnected) list({...r, out: r.out.sort((a, b) => !!b.cover - !!a.cover)}); }, 600);
+    timer = setTimeout(async () => { const here = () => me === run && res.isConnected, sorted = l => [...l].sort((a, b) => !!b.cover - !!a.cover);
+      const r = await search(q, {partial: l => { if (here()) list({out: sorted(l)}); }}); if (here()) list({...r, out: sorted(r.out)}); }, 600);
   };
   res.onclick = e => { const b = e.target.closest('[data-i]'); if (b) blank(found[b.dataset.i]); };
   $('#manual').onclick = () => blank(picked.length ? {title: picked[0], author: picked[1] || ''} : {title: inp.value.trim()});
@@ -405,7 +433,7 @@ ${d.id ? `<div class="f">Frases y notas</div>${own.map(n => noteHTML(n)).join(''
     const c = $('#covers'), m = $('#cmsg'), p = $('#pick'); c.hidden = false;
     if (!d.title.trim()) { m.textContent = 'Escribe antes el título.'; return; }
     m.textContent = 'Buscando portadas…'; p.innerHTML = '';
-    const r = await search(`${d.title} ${d.author}`.trim()); if (!m.isConnected) return;
+    const r = await search(`${d.title} ${d.author}`.trim(), {enough: l => bestCover(d, l, 3) && l.filter(x => x.cover).length > 3}); if (!m.isConnected) return;
     const l = r.out.filter(x => x.cover); m.textContent = r.failed ? 'No hay conexión con los buscadores.' : l.length ? 'Toca la que quieras.' : 'No hemos encontrado portada. Puedes usar una foto.';
     p.innerHTML = l.map((x, i) => `<button type="button" data-i="${i}" aria-pressed="${x.cover === d.cover}" aria-label="${esc(x.title)}">${cover(x)}</button>`).join('');
     p.onclick = e => { const b = e.target.closest('[data-i]'); if (!b) return; d.cover = l[b.dataset.i].cover; draw(); p.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); };
@@ -500,17 +528,18 @@ function moreSheet() {
 /* ---------- Comprobación de los buscadores ---------- */
 async function checkSheet() {
   current = {kind: 'check', d: 0, orig: '0'};
-  const b = pending().find(x => x.author) || books.find(x => !x.cover && x.author) || {title: 'Patria', author: 'Fernando Aramburu'}, q = `${b.title} ${b.author}`;
+  const b = {title: 'Patria', author: 'Fernando Aramburu'}, q = `${b.title} ${b.author}`; // un libro que está en todos los catálogos
   show(`${bar('Comprobar buscadores')}<div class="in"><p style="margin-top:0">Pruebo cada catálogo desde este dispositivo con «${esc(b.title)}». Tarda menos de un minuto.</p><ul class="check" id="ck"></ul><div class="acts"><button class="btn" id="cc" hidden>Copiar resultado</button></div></div>`);
   const ul = $('#ck'), lines = [], sec = t => ((Date.now() - t) / 1000).toFixed(1).replace('.', ',') + ' s';
   const add = (ok, name, text) => { lines.push(`${ok === null ? '·' : ok ? 'SÍ' : 'NO'} ${name}: ${text}`); if (ul.isConnected) ul.insertAdjacentHTML('beforeend', `<li><b class="${ok === false ? 'mal' : ''}">${ok === null ? '·' : ok ? '✓' : '✕'}</b><span><strong>${esc(name)}</strong><br>${esc(text)}</span></li>`); };
   const ios = navigator.userAgent.match(/(?:iPhone )?OS ([\d_]+)/), ver = navigator.userAgent.match(/Version\/([\d.]+)/);
   add(null, 'App', `versión ${VERSION}, ${matchMedia('(display-mode: standalone)').matches || navigator.standalone ? 'desde el icono' : 'desde el navegador'}, ${ios ? 'iOS ' + ios[1].replace(/_/g, '.') : 'ordenador'}${ver ? ', Safari ' + ver[1] : ''}, ${navigator.onLine ? 'con' : 'sin'} conexión`);
   add(null, 'Tus libros', `${books.length} en total, ${books.filter(x => x.cover).length} con portada, ${pending().length} pendientes de buscar`);
+  add(null, 'Búsqueda en marcha', `${busy ? $('#work').innerText || 'sí' : 'no'}${lastError ? '. Último fallo: ' + lastError : ''}`);
   const img = {};
   const ask = async (name, fn) => {
     const t = Date.now();
-    try { const l = await fn(), c = l.filter(x => x.cover); if (c[0]) img[name.split(' (')[0]] ||= c[0].cover; add(true, name, `${plural(l.length, 'resultado', 'resultados')}, ${c.length} con portada, ${l.some(x => x.cover && matches(b, x)) ? 'incluye tu libro' : 'ninguno coincide con tu libro'} (${sec(t)})`); }
+    try { const l = await fn(), c = l.filter(x => x.cover); if (c[0]) img[name.split(' (')[0]] ||= c[0].cover; add(true, name, `${plural(l.length, 'resultado', 'resultados')}, ${c.length} con portada, ${l.some(x => x.cover && matches(b, x)) ? 'lo encuentra' : 'no lo encuentra'} (${sec(t)})`); }
     catch (e) { add(false, name, `${/^\d+$/.test(e?.message) ? 'error ' + e.message : e?.message || e?.name || 'no responde'} (${sec(t)})`); }
   };
   for (const [i, u] of APPLE.entries()) await ask(`Apple (vía ${i + 1})`, () => appleAsk(u, q));
