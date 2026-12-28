@@ -4,7 +4,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9ñ]+/g, ' ').trim();
 const STATES = {leido: 'Leído', medias: 'A medias', porleer: 'En casa, sin leer', deseo: 'Lista de deseos'};
-const LIKES = {si: '♥ Sí', regular: 'Regular', no: 'No'}; // valoración de la primera versión: se muestra hasta que el libro tenga nota
+const LIKES = {si: 'Sí', regular: 'Regular', no: 'No'};
 const score = b => Number.isInteger(b.score) && b.score >= 0 && b.score <= 5 ? b.score : null; // null: sin puntuar
 const month = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 const PRIO = {3: 'Alta', 2: 'Media', 1: 'Baja'};
@@ -78,32 +78,37 @@ async function search(q) {
   return {failed, out};
 }
 const words = s => norm(s).split(' ').filter(w => w.length > 2);
-function matches(b, r) {
-  const a = norm(b.title), t = norm(r.title);
-  if (!a || !t) return 0;
-  const okT = a === t || norm(r.title.split(/[:(]/)[0]) === norm(b.title.split(/[:(]/)[0]);
-  const wa = words(b.author), wr = words(r.author), sameAuthor = wa.some(w => wr.includes(w));
-  if (okT) return !wa.length || sameAuthor ? 2 : 0; // mismo título
-  return sameAuthor && t.startsWith(a + ' ') ? 1 : 0; // mismo título con subtítulo
+function matches(b, r) { // 3: título y autor; 2: con subtítulo; 1: título casi igual; 0: no es
+  const a = norm(b.title), t = norm(r.title), wa = words(b.author), wr = words(r.author);
+  if (!a || !t || !wa.some(w => wr.includes(w))) return 0; // sin autor que coincida no se elige sola
+  if (a === t || norm(r.title.split(/[:(]/)[0]) === norm(b.title.split(/[:(]/)[0])) return 3;
+  if (t.startsWith(a + ' ')) return 2;
+  const x = words(a), y = words(t);
+  return x.length > 2 && x.filter(w => y.includes(w)).length / x.length >= .75 ? 1 : 0;
 }
+const sleep = ms => new Promise(ok => setTimeout(ok, ms));
 async function findCover(b) {
-  const {failed, out} = await search(`${b.title} ${b.author || ''}`.trim());
-  if (failed) return null;
-  const ok = n => out.find(r => r.cover && matches(b, r) === n);
-  return (ok(2) || ok(1))?.cover || '';
+  let online = false;
+  for (const q of [`${b.title} ${b.author || ''}`, b.title, `${b.title.split(/[,:(]/)[0]} ${surname(b.author || '')}`]) {
+    if (!words(b.author).length) return ''; // hay muchos libros con el mismo título: mejor que la elija la persona
+    await sleep(3200 - (Date.now() - lastApple)); // Apple admite unas 20 consultas por minuto
+    const {failed, out} = await search(q.trim());
+    online ||= !failed;
+    for (const n of [3, 2, 1]) { const hit = out.find(r => r.cover && matches(b, r) === n); if (hit) return hit.cover; }
+  }
+  return online ? '' : null;
 }
+const TRIED = 2; // al mejorar el buscador se sube este número y se reintentan las que faltan
 let busy = false;
 async function fillCovers() { // completa en segundo plano las portadas que falten
   if (busy || !navigator.onLine) return; busy = true;
   try {
     let next;
-    while ((next = books.find(b => !b.cover && !b.tried))) {
-      const wait = 3200 - (Date.now() - lastApple); // Apple admite unas 20 consultas por minuto
-      if (wait > 0) await new Promise(r => setTimeout(r, wait));
+    while ((next = books.find(b => !b.cover && b.tried !== TRIED))) {
       const c = await findCover(next);
       if (c === null) break; // sin conexión: se reintenta al volver a abrir
       const now = books.find(b => b.id === next.id);
-      if (now && !now.cover) { await put('books', {...now, cover: c, tried: true}); render(); }
+      if (now && !now.cover) { await put('books', {...now, cover: c, tried: TRIED}); render(); }
     }
   } catch (e) { console.error(e); } finally { busy = false; }
 }
@@ -127,6 +132,13 @@ async function photo(file) {
 
 /* ---------- Pantallas ---------- */
 const ui = {tab: 'libros', libros: 'leido', deseos: '', notas: '', cifras: '', q: '', sort: {libros: 'new', deseos: 'prio'}};
+const noFilter = () => ({like: [], score: [], genre: [], year: [], author: '', notes: false});
+let F = noFilter();
+const nFilters = () => F.like.length + F.score.length + F.genre.length + F.year.length + !!F.author + F.notes;
+const has = (l, v) => !l.length || l.includes(v || '-'); // '-' es «sin dato»
+const passes = b => has(F.like, b.state === 'porleer' ? '' : b.like) && has(F.score, b.state === 'porleer' || score(b) === null ? '' : String(score(b))) && has(F.genre, norm(b.genre))
+  && has(F.year, b.state === 'leido' ? (b.finished || '').slice(0, 4) : '') && (!F.author || norm(b.author) === F.author) && (!F.notes || notes.some(n => n.book === b.id));
+const found = b => !ui.q || norm([b.title, b.author, b.genre, b.from, b.why].join(' ')).includes(norm(ui.q));
 const SORTS = {libros: {new: 'Recientes', score: 'Mejor nota', title: 'Título', author: 'Autor'}, deseos: {prio: 'Prioridad', new: 'Recientes', title: 'Título'}};
 const TITLES = {libros: 'Mi <em>biblioteca</em>', deseos: 'Lista de <em>deseos</em>', notas: 'Frases y <em>notas</em>', cifras: 'Tu lectura en <em>cifras</em>'};
 const surname = a => norm(a).split(' ').pop() || 'zzz';
@@ -138,19 +150,26 @@ const noteHTML = (n, showBook) => {
   const b = byId(n.book), meta = [TYPES[n.type], showBook && b && b.title, n.page && 'pág. ' + n.page].filter(Boolean).join(' · ');
   return `<button class="note ${n.type === 'frase' ? 'frase' : ''}" data-note="${esc(n.id)}"><p>${esc(n.type === 'frase' ? `«${n.text}»` : n.text)}</p><small>${esc(meta)}</small></button>`;
 };
-const tile = b => `<button class="bk" data-book="${esc(b.id)}"><span class="pz">${cover(b)}${b.state === 'porleer' ? '' : score(b) !== null ? `<span class="marca" aria-label="Nota ${score(b)} de 5"><i aria-hidden="true">★</i> ${score(b)}</span>` : LIKES[b.like] ? `<span class="marca">${LIKES[b.like]}</span>` : ''}</span><span class="t">${esc(b.title)}</span></button>`;
+const mark = b => {
+  if (b.state === 'porleer') return ui.tab === 'libros' && !ui.libros ? 'Sin leer' : '';
+  const heart = b.like === 'si' ? '<i aria-label="Me ha gustado">♥</i>' : '';
+  if (score(b) !== null) return `${heart} <i aria-hidden="true">★</i> ${score(b)}`;
+  return heart || LIKES[b.like] || (b.state === 'medias' && ui.tab === 'libros' && !ui.libros ? 'A medias' : '');
+};
+const tile = b => { const m = mark(b); return `<button class="bk" data-book="${esc(b.id)}"><span class="pz">${cover(b)}${m ? `<span class="marca">${m}</span>` : ''}</span><span class="t">${esc(b.title)}</span></button>`; };
 function render() {
   const t = ui.tab, q = norm(ui.q);
   $('#title').innerHTML = TITLES[t];
   const own = books.filter(b => b.state !== 'deseo').length, num = t === 'libros' || t === 'cifras' ? own : t === 'deseos' ? books.length - own : notes.length;
   $('#count').textContent = `${num} ${t === 'notas' ? (num === 1 ? 'nota' : 'notas') : num === 1 ? 'libro' : 'libros'}`;
   document.querySelectorAll('nav [data-tab]').forEach(b => b.dataset.tab === t ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
-  const count = s => books.filter(b => b.state === s).length;
-  $('#seg').innerHTML = t === 'cifras' ? '' : t === 'libros' ? chips({leido: `Leídos ${count('leido')}`, medias: `A medias ${count('medias')}`, porleer: `Sin leer ${count('porleer')}`}, ui.libros, 'data-seg')
+  const mine = books.filter(b => b.state !== 'deseo' && passes(b) && found(b)), count = s => mine.filter(b => b.state === s).length;
+  $('#seg').innerHTML = t === 'cifras' ? '' : t === 'libros' ? chips({'': `Todos ${mine.length}`, leido: `Leídos ${count('leido')}`, medias: `A medias ${count('medias')}`, porleer: `Sin leer ${count('porleer')}`}, ui.libros, 'data-seg')
     : t === 'notas' ? chips({'': 'Todo', frase: 'Frases', nota: 'Notas', referencia: 'Referencias'}, ui.notas, 'data-seg')
     : (g => g.length > 1 ? chips(Object.fromEntries([['', 'Todos'], ...g.map(x => [x, x])]), g.includes(ui.deseos) ? ui.deseos : (ui.deseos = ''), 'data-seg') : (ui.deseos = '', ''))([...new Set(books.filter(b => b.state === 'deseo' && b.genre).map(b => b.genre))].sort());
   $('.find').hidden = t === 'cifras';
   if (t === 'cifras') { main.innerHTML = stats(); return; }
+  $('#filter').hidden = t !== 'libros'; $('#filter').lastChild.textContent = 'Filtros' + (nFilters() ? ` ${nFilters()}` : ''); $('#filter').setAttribute('aria-pressed', nFilters() > 0);
   const so = $('#sort'); so.hidden = t === 'notas';
   if (SORTS[t]) so.innerHTML = Object.entries(SORTS[t]).map(([k, v]) => `<option value="${k}" ${ui.sort[t] === k ? 'selected' : ''}>${v}</option>`).join('');
   const add = '<button class="btn" data-add>Añadir un libro</button>', none = empty('Nada con esa búsqueda', 'Prueba con otra palabra.');
@@ -160,20 +179,50 @@ function render() {
       : empty('Guarda lo que subrayas', 'Frases, notas y referencias de tus libros, todas juntas aquí.', '<button class="btn" data-newnote>Escribir la primera</button>');
     return;
   }
-  const s = ui.sort[t], state = t === 'deseos' ? 'deseo' : ui.libros;
-  const l = books.filter(b => b.state === state && (t === 'libros' || !ui.deseos || b.genre === ui.deseos) && (!q || norm([b.title, b.author, b.genre, b.from, b.why].join(' ')).includes(q)))
+  const s = ui.sort[t], state = ui.libros;
+  const l = (t === 'deseos' ? books.filter(b => b.state === 'deseo' && (!ui.deseos || b.genre === ui.deseos) && found(b)) : mine.filter(b => !state || b.state === state))
     .sort((a, b) => s === 'title' ? a.title.localeCompare(b.title, 'es') : s === 'author' ? surname(a.author).localeCompare(surname(b.author), 'es')
       : s === 'score' ? (score(b) ?? -1) - (score(a) ?? -1) || a.title.localeCompare(b.title, 'es')
       : s === 'prio' ? (b.prio || 0) - (a.prio || 0) || b.created - a.created : (b.moved || b.created) - (a.moved || a.created));
   if (!l.length) {
-    main.innerHTML = q ? none : t === 'deseos' ? empty('¿Qué te apetece leer?', 'Apunta el libro, quién te lo descubrió y por qué lo quieres.', add)
-      : ui.libros === 'leido' ? empty('Tu estantería está vacía', 'Añade un libro y buscaremos su portada.', add + '<p></p><button class="btn alt" data-bulk>Pegar una lista de libros</button>')
+    main.innerHTML = t === 'libros' && nFilters() ? empty('Ningún libro con estos filtros', 'Prueba a quitar alguno.', '<button class="btn" data-clear>Quitar filtros</button>') : q ? none : t === 'deseos' ? empty('¿Qué te apetece leer?', 'Apunta el libro, quién te lo descubrió y por qué lo quieres.', add)
+      : ui.libros === 'leido' || !ui.libros ? empty('Tu estantería está vacía', 'Añade un libro y buscaremos su portada.', add + '<p></p><button class="btn alt" data-bulk>Pegar una lista de libros</button>')
       : ui.libros === 'medias' ? empty('Nada a medias', 'Los libros que dejes sin terminar aparecerán aquí.') : empty('Nada pendiente en casa', 'Aquí van los libros que tienes pero aún no has leído.');
     return;
   }
   main.innerHTML = t === 'libros'
     ? `<div class="rej">${l.map(tile).join('')}</div>`
     : `<div class="list">${l.map(b => `<button class="row" data-book="${esc(b.id)}"><span class="pz">${cover(b)}</span><div><h3>${esc(b.title)}</h3><p class="soft">${esc(b.author)}</p>${b.from ? `<p><strong>Procedencia:</strong> ${esc(b.from)}</p>` : ''}${b.why ? `<p>${esc(b.why)}</p>` : ''}${b.prio ? `<span class="tag p${+b.prio}">Prioridad ${PRIO[b.prio].toLowerCase()}</span>` : ''}${b.genre ? `<span class="tag">${esc(b.genre)}</span>` : ''}</div></button>`).join('')}</div>`;
+}
+
+/* ---------- Filtros ---------- */
+function filterSheet() {
+  current = {kind: 'filter', d: 0, orig: '0'};
+  const own = books.filter(b => b.state !== 'deseo');
+  const group = (title, k, ops) => `<div class="f">${title}<div class="chips">${ops.map(([v, n]) => `<button type="button" class="chip" data-f="${k}" data-v="${esc(v)}" aria-pressed="${F[k].includes(v)}">${esc(n)}</button>`).join('')}</div></div>`;
+  const genres = tally(own, b => b.genre).map(x => x[0]).sort((a, b) => a.localeCompare(b, 'es')), authors = tally(own, b => b.author).map(x => x[0]).sort((a, b) => a.localeCompare(b, 'es'));
+  const years = [...new Set(own.filter(b => b.state === 'leido' && b.finished).map(b => b.finished.slice(0, 4)))].sort().reverse();
+  show(`${bar('Filtros')}<div class="in"><div class="f" style="margin-top:0">Lectura<div class="chips" id="fs">${chips({'': 'Todos', leido: 'Leídos', medias: 'A medias', porleer: 'Sin leer'}, ui.libros, 'data-v')}</div></div>
+${group('¿Te ha gustado?', 'like', [...Object.entries(LIKES), ['-', 'Sin valorar']])}
+${group('Nota', 'score', [...[5, 4, 3, 2, 1, 0].map(n => [String(n), '★ ' + n]), ['-', 'Sin nota']])}
+${genres.length ? group('Estilo', 'genre', [...genres.map(g => [norm(g), g]), ['-', 'Sin estilo']]) : ''}
+${years.length ? group('Terminado en', 'year', [...years.map(y => [y, y]), ['-', 'Sin fecha']]) : ''}
+<label class="f">Autor<select id="fa"><option value="">Todos</option>${authors.map(a => `<option value="${esc(norm(a))}" ${norm(a) === F.author ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></label>
+<div class="f">Frases y notas<div class="chips"><button type="button" class="chip" id="fn" aria-pressed="${F.notes}">Con frases o notas</button></div></div></div>
+<div class="pie"><button type="button" class="btn alt" id="fc">Quitar todos</button><button type="button" class="btn" data-close id="fv"></button></div>`);
+  const upd = () => { render(); const n = books.filter(b => b.state !== 'deseo' && passes(b) && found(b) && (!ui.libros || b.state === ui.libros)).length; $('#fv').textContent = `Ver ${plural(n, 'libro', 'libros')}`; };
+  box.onclick = e => {
+    if (current?.kind !== 'filter') return;
+    const b = e.target.closest('button'); if (!b) return; const {f, v} = b.dataset;
+    if (f) { F[f] = F[f].includes(v) ? F[f].filter(x => x !== v) : [...F[f], v]; b.setAttribute('aria-pressed', F[f].includes(v)); }
+    else if (b.parentNode.id === 'fs') { ui.libros = v; b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); }
+    else if (b.id === 'fn') { F.notes = !F.notes; b.setAttribute('aria-pressed', F.notes); }
+    else if (b.id === 'fc') { F = noFilter(); ui.libros = ''; filterSheet(); return; }
+    else return;
+    upd();
+  };
+  $('#fa').onchange = e => { F.author = e.target.value; upd(); };
+  upd();
 }
 
 /* ---------- Estadísticas ---------- */
@@ -196,6 +245,7 @@ function stats() {
 ${inYear.length ? `<div class="meses" role="img" aria-label="${esc(`${y}: ` + per.map((n, i) => n ? `${names[i]}, ${n}` : '').filter(Boolean).join('; '))}">${per.map((n, i) => `<div><b>${n || ''}</b><i style="height:${n ? 100 * n / top : 0}px"></i><span>${names[i][0].toUpperCase()}</span></div>`).join('')}</div>` : `<p class="soft">Sin libros con fecha en ${y}.</p>`}
 ${left(read.length - dated.length, `${plural(read.length - dated.length, 'leído no tiene', 'leídos no tienen')} fecha. Ábrelos y pon cuándo los terminaste para que cuenten aquí.`)}</section>
 <section><h2>Tus notas</h2>${rated.length ? bars([5, 4, 3, 2, 1, 0].map(n => ['★ ' + n, rated.filter(b => score(b) === n).length])) : '<p class="soft">Abre un libro leído y ponle nota del 0 al 5.</p>'}${rated.length ? left(read.length - rated.length, `${plural(read.length - rated.length, 'libro', 'libros')} sin puntuar.`) : ''}</section>
+<section><h2>¿Te han gustado?</h2>${read.some(b => LIKES[b.like]) ? bars(Object.entries(LIKES).map(([k, n]) => [n, read.filter(b => b.like === k).length])) : '<p class="soft">Marca en cada libro si te ha gustado.</p>'}</section>
 ${best.length ? `<section><h2>Los que más te han gustado</h2><div class="rej">${best.map(tile).join('')}</div></section>` : ''}
 <section><h2>Por estilo</h2>${genres.length ? bars(genres.slice(0, 8)) : '<p class="soft">Pon el estilo de tus libros y verás qué lees más.</p>'}${genres.length ? left(read.length - genres.reduce((n, x) => n + x[1], 0), `${plural(read.length - genres.reduce((n, x) => n + x[1], 0), 'libro', 'libros')} sin estilo.`) : ''}</section>
 ${authors.length ? `<section><h2>Autores que repites</h2>${bars(authors)}</section>` : ''}
@@ -207,12 +257,12 @@ let current = null; // {kind, d (borrador), orig}
 function show(html) { box.innerHTML = html; if (!sheet.open) sheet.showModal(); sheet.scrollTop = 0; }
 const bar = (t, save) => `<div class="bar"><h2>${t}</h2>${save ? '<button class="btn" type="submit">Guardar</button>' : ''}<button type="button" class="round" data-close aria-label="Cerrar"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>`;
 function close(done) {
-  const c = current; current = null; sheet.close(); box.innerHTML = '';
+  const c = current; current = null; document.body.append($('#toast')); sheet.close(); box.innerHTML = '';
   if (!done && c && JSON.stringify(c.d) !== c.orig) toast('Cambios sin guardar', 'Recuperar', () => (c.kind === 'book' ? bookSheet : noteSheet)(c.d, c.orig));
 }
 function toast(text, label, fn) {
   const t = $('#toast'); t.innerHTML = `<span>${esc(text)}</span>${label ? `<button>${esc(label)}</button>` : ''}`;
-  t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), label ? 7000 : 3500);
+  (sheet.open ? sheet : document.body).append(t); t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), label ? 7000 : 3500);
   if (label) t.querySelector('button').onclick = () => { t.classList.remove('on'); fn(); };
 }
 function addSheet(state) {
@@ -240,9 +290,9 @@ function bookSheet(d, orig) {
   const own = notes.filter(n => n.book === d.id && d.id).sort((a, b) => a.created - b.created);
   show(`<form>${bar(d.id ? 'Libro' : 'Nuevo libro', true)}<div class="in">
 <div class="head"><div><div id="cv" class="pz">${cover(d)}</div><button type="button" class="txt" id="chg">Cambiar portada</button></div><div><label class="f">Título<input name="title" required value="${esc(d.title)}" autocomplete="off"></label><label class="f">Autor<input name="author" value="${esc(d.author)}" autocomplete="off"></label></div></div>
-<div id="covers" hidden><p id="cmsg" class="soft" role="status"></p><div class="pick" id="pick"></div><label class="btn alt" style="display:inline-flex;align-items:center">Usar una foto<input type="file" id="file" accept="image/*" hidden></label></div>
+<div id="covers" hidden><p id="cmsg" class="soft" role="status"></p><div class="pick" id="pick"></div><label class="btn alt" style="display:inline-flex;align-items:center">Usar una foto<input type="file" id="file" accept="image/*" hidden></label> <button type="button" class="btn alt" id="nocv">Quitar portada</button></div>
 <div class="f">Dónde está<div class="chips" data-g="state">${chips(STATES, d.state, 'data-v')}</div></div>
-<div data-if="read"><div class="f">Tu nota<div class="nota6" id="score">${[0, 1, 2, 3, 4, 5].map(n => `<button type="button" data-n="${n}" aria-label="${n} de 5">${n}</button>`).join('')}</div></div></div>
+<div data-if="read"><div class="f">¿Te ha gustado?<div class="chips" data-g="like">${chips(LIKES, d.like, 'data-v')}</div></div><div class="f">Tu nota<div class="nota6" id="score">${[0, 1, 2, 3, 4, 5].map(n => `<button type="button" data-n="${n}" aria-label="${n} de 5">${n}</button>`).join('')}</div></div></div>
 <div data-if="done"><label class="f" for="fin">Cuándo lo terminaste <span class="soft">(opcional)</span></label><div class="fin"><input type="month" id="fin" name="finished" max="${month()}" value="${esc(d.finished)}"><button type="button" class="chip" id="now">Este mes</button></div></div>
 <div data-if="wish"><div class="f">Prioridad<div class="chips" data-g="prio">${[3, 2, 1].map(k => chips({[k]: PRIO[k]}, d.prio, 'data-v')).join('')}</div></div></div>
 <label class="f">Estilo<input name="genre" list="genres" value="${esc(d.genre)}" autocomplete="off" placeholder="Novela, ensayo, poesía…"></label><datalist id="genres">${[...new Set([...GENRES, ...books.map(b => b.genre).filter(Boolean)])].map(g => `<option value="${esc(g)}">`).join('')}</datalist>
@@ -275,6 +325,7 @@ ${d.id ? `<div class="f">Frases y notas</div>${own.map(n => noteHTML(n)).join(''
     p.innerHTML = l.map((x, i) => `<button type="button" data-i="${i}" aria-pressed="${x.cover === d.cover}" aria-label="${esc(x.title)}">${cover(x)}</button>`).join('');
     p.onclick = e => { const b = e.target.closest('[data-i]'); if (!b) return; d.cover = l[b.dataset.i].cover; draw(); p.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); };
   };
+  $('#nocv').onclick = () => { d.cover = ''; d.tried = TRIED; draw(); };
   $('#file').onchange = async e => { const f = e.target.files[0]; if (f) try { d.cover = await photo(f); draw(); } catch { $('#cmsg').textContent = 'No se ha podido abrir esa foto.'; } };
   form.onsubmit = guard(async e => {
     e.preventDefault(); d.title = d.title.trim(); if (!d.title) return;
@@ -285,7 +336,7 @@ ${d.id ? `<div class="f">Frases y notas</div>${own.map(n => noteHTML(n)).join(''
     if (!old && books.some(x => norm(x.title) === norm(b.title) && norm(x.author) === norm(b.author))) toast('Ojo, ya tenías este libro. Lo he añadido igualmente.');
     else toast(old ? 'Guardado' : `Añadido: ${STATES[b.state].toLowerCase()}`);
     await put('books', b); close(true);
-    if (ui.tab !== 'cifras' || !old) { if (b.state === 'deseo') ui.tab = 'deseos'; else { ui.tab = 'libros'; ui.libros = b.state; } }
+    if (ui.tab !== 'cifras' || !old) { if (b.state === 'deseo') ui.tab = 'deseos'; else { ui.tab = 'libros'; if (ui.libros) ui.libros = b.state; } }
     render(); fillCovers();
   });
   if (d.id) $('#del').onclick = guard(async () => {
@@ -326,7 +377,7 @@ function bulkSheet() {
     const l = parseList($('#lst').value); if (!l.length) { $('#bm').textContent = 'Pega al menos un libro.'; return; }
     $('#go').disabled = true; const have = new Set(books.map(b => norm(b.title) + '|' + norm(b.author))); let n = 0; const now = Date.now();
     for (const b of l) { const k = norm(b.title) + '|' + norm(b.author); if (have.has(k)) continue; have.add(k); await put('books', {...b, id: uid(), state: st, cover: '', genre: '', like: '', from: '', why: '', prio: st === 'deseo' ? 2 : 0, created: now - n, moved: now - n}); n++; }
-    close(true); if (st === 'deseo') ui.tab = 'deseos'; else { ui.tab = 'libros'; ui.libros = st; } render();
+    F = noFilter(); close(true); if (st === 'deseo') ui.tab = 'deseos'; else { ui.tab = 'libros'; ui.libros = st; } render();
     toast(`${n} añadidos${l.length > n ? `, ${l.length - n} ya estaban` : ''}. Buscando portadas…`); fillCovers();
   });
 }
@@ -351,7 +402,7 @@ function moreSheet() {
       close(true); render(); toast(`Recuperados ${bs.length} libros y ${ns.length} notas`);
     } catch { $('#mm').textContent = 'Ese archivo no es una copia de tu biblioteca.'; }
   };
-  $('#retry').onclick = guard(async () => { const l = books.filter(b => !b.cover); for (const b of l) await put('books', {...b, tried: false}); close(true); toast(l.length ? `Buscando ${l.length} portadas…` : 'Todos tienen portada'); fillCovers(); });
+  $('#retry').onclick = guard(async () => { const l = books.filter(b => !b.cover); for (const b of l) await put('books', {...b, tried: 0}); close(true); toast(l.length ? `Buscando ${l.length} portadas…` : 'Todos tienen portada'); fillCovers(); });
 }
 
 /* ---------- Eventos ---------- */
@@ -365,9 +416,11 @@ document.addEventListener('click', e => {
   else if (x.note) { if (dirty()) return toast('Guarda antes los cambios del libro'); noteSheet(notes.find(n => n.id === x.note)); }
   else if ('newnote' in x) { if (dirty()) return toast('Guarda antes los cambios del libro'); noteSheet({book: x.newnote}); }
   else if ('bulk' in x) bulkSheet();
-  else if ('add' in x) addSheet(ui.tab === 'deseos' ? 'deseo' : ui.libros);
-  else if (t.id === 'add') ui.tab === 'notas' ? noteSheet({}) : addSheet(ui.tab === 'deseos' ? 'deseo' : ui.libros);
+  else if ('add' in x) addSheet(ui.tab === 'deseos' ? 'deseo' : ui.libros || 'leido');
+  else if (t.id === 'add') ui.tab === 'notas' ? noteSheet({}) : addSheet(ui.tab === 'deseos' ? 'deseo' : ui.libros || 'leido');
   else if (t.id === 'more') moreSheet();
+  else if (t.id === 'filter') filterSheet();
+  else if ('clear' in x) { F = noFilter(); render(); }
 });
 const dirty = () => current?.kind === 'book' && JSON.stringify(current.d) !== current.orig;
 sheet.addEventListener('cancel', e => { e.preventDefault(); close(); });
